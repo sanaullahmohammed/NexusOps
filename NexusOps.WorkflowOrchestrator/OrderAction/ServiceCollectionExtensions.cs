@@ -4,10 +4,15 @@ using NexusOps.Contracts.Messages;
 namespace NexusOps.WorkflowOrchestrator.OrderAction;
 
 /// <summary>
-/// The single seam between the domain-agnostic host and this feature's Order-action-specific saga
+/// The registration seam between the host and this feature's Order-action-specific saga
 /// (mirrors <c>OrderInvestigation/ServiceCollectionExtensions.cs</c>'s role for feature 005).
-/// Deleting the <c>OrderAction</c> folder and this one registration call is the whole removal
-/// story — nothing else in the host references it.
+/// It is NOT the only thing in the host that references this saga: <c>Program.cs</c> also names
+/// <c>OrderActionDbContext</c> (<c>AddNpgsqlDbContext</c>, <c>MigrateAsync</c>) and
+/// <c>OrderActionSagaState</c> (<c>Exclude&lt;T&gt;</c> and a manual <c>ReceiveEndpoint</c> with
+/// <c>UseEntityFrameworkOutbox</c>). Deleting this folder also needs those edits, and would
+/// silently stop cleanup of the inbox table shared with <c>OrderInvestigation</c>, whose own
+/// registration disables its inbox cleanup service on the strength of this one's. No such
+/// deletion is recorded as having been run (ISSUES.md QUA-7).
 /// </summary>
 public static class ServiceCollectionExtensions
 {
@@ -37,8 +42,10 @@ public static class ServiceCollectionExtensions
 
         // Self-contained: this saga declares its own dependency on the shared RequestOrderFinding
         // contract rather than relying on OrderInvestigation's registration of the same client,
-        // so OrderAction remains independently deletable (Constitution V) even though it reuses
-        // 005's request/response contract for validation (research.md Decision 1).
+        // so this one registration does not depend on OrderInvestigation's -- one real decoupling
+        // step, not full independent deletability (see the class summary and ISSUES.md QUA-7),
+        // even though it reuses 005's request/response contract for validation (research.md
+        // Decision 1).
         configurator.AddRequestClient<RequestOrderFinding>();
         configurator.AddRequestClient<ExecuteOrderMutation>();
         configurator.AddRequestClient<ExecuteInventoryRestock>();
