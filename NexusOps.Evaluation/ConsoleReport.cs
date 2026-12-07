@@ -23,7 +23,11 @@ public static class ConsoleReport
         Console.WriteLine($"Could not reach an AgentHost at {baseUrl} (GET /health did not succeed within 3s).");
         Console.WriteLine();
         Console.WriteLine("Live evaluation requires a running AgentHost with Azure AI credentials configured. To run it locally:");
-        Console.WriteLine("  1. dotnet user-secrets set \"AzureAI:ApiKey\" \"<your-api-key>\" --project NexusOps.AgentHost");
+        Console.WriteLine("  1. Set all three Azure AI settings (AgentHost refuses to start without them):");
+        Console.WriteLine("       dotnet user-secrets set \"AzureAI:Endpoint\"       \"<your-endpoint>\"   --project NexusOps.AgentHost");
+        Console.WriteLine("       dotnet user-secrets set \"AzureAI:DeploymentName\" \"<your-deployment>\" --project NexusOps.AgentHost");
+        Console.WriteLine("       dotnet user-secrets set \"AzureAI:ApiKey\"         \"<your-api-key>\"    --project NexusOps.AgentHost");
+        Console.WriteLine("     (or the env vars AzureAI__Endpoint, AzureAI__DeploymentName, AzureAI__ApiKey)");
         Console.WriteLine("  2. dotnet run --project NexusOps.AppHost   (or: dotnet run --project NexusOps.AgentHost)");
         Console.WriteLine("  3. dotnet run --project NexusOps.Evaluation -- --base-url <agent-host-url>");
         Console.WriteLine();

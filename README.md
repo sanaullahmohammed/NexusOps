@@ -171,11 +171,18 @@ dotnet user-secrets set "AzureAI:Endpoint"       "<your-endpoint>"
 dotnet user-secrets set "AzureAI:DeploymentName" "<your-deployment>"
 ```
 
-For CI and containers, supply the key as the `AZURE_AI_FOUNDRY_API_KEY` environment variable
-instead; the endpoint and deployment name are read from configuration as usual.
+All three settings are required. AgentHost validates them at startup and **refuses to start**,
+naming every offending key, if any is missing, still a `<…>` placeholder, or (for the endpoint) not
+an absolute http(s) URL — so `dotnet run --project NexusOps.AppHost` without them shows `agent-host`
+failing at startup with a clear message rather than running Healthy and failing every chat request.
+
+For CI and containers, use the standard environment-variable forms instead:
+`AzureAI__Endpoint`, `AzureAI__DeploymentName`, and `AzureAI__ApiKey` (the key may alternatively come
+from the `AZURE_AI_FOUNDRY_API_KEY` fallback alias).
 
 The non-secret values may also be set in `appsettings.Development.json`, which ships with
-placeholders showing the shape:
+placeholders showing the shape (the placeholders themselves count as *missing* — replace them, or
+override them with user secrets or environment variables):
 
 ```json
 {

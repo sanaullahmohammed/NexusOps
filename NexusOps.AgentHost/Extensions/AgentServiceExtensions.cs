@@ -13,37 +13,27 @@ public static class AgentServiceExtensions
 {
     public static IServiceCollection AddAgentServices(this IServiceCollection services, IConfiguration config)
     {
-        services.Configure<AzureAIOptions>(options =>
-        {
-            config.GetSection("AzureAI").Bind(options);
-            if (string.IsNullOrWhiteSpace(options.ApiKey) || options.ApiKey == "<your-api-key>")
+        // Bound, fallback-resolved, then validated at host start (feature 013): a misconfigured
+        // AgentHost refuses to start instead of reporting Healthy and failing the first chat.
+        services.AddOptions<AzureAIOptions>()
+            .Configure(options =>
             {
-                var envKey = config["AZURE_AI_FOUNDRY_API_KEY"];
-                if (!string.IsNullOrWhiteSpace(envKey))
+                config.GetSection("AzureAI").Bind(options);
+                if (AzureAIOptionsValidator.IsMissing(options.ApiKey))
                 {
-                    options.ApiKey = envKey;
+                    var envKey = config["AZURE_AI_FOUNDRY_API_KEY"];
+                    if (!string.IsNullOrWhiteSpace(envKey))
+                    {
+                        options.ApiKey = envKey;
+                    }
                 }
-            }
-        });
+            })
+            .ValidateOnStart();
+        services.AddSingleton<IValidateOptions<AzureAIOptions>, AzureAIOptionsValidator>();
 
         services.AddSingleton(sp =>
         {
             var opts = sp.GetRequiredService<IOptions<AzureAIOptions>>().Value;
-
-            if (string.IsNullOrWhiteSpace(opts.Endpoint))
-            {
-                throw new InvalidOperationException("AzureAI:Endpoint is required.");
-            }
-
-            if (string.IsNullOrWhiteSpace(opts.DeploymentName))
-            {
-                throw new InvalidOperationException("AzureAI:DeploymentName is required.");
-            }
-
-            if (string.IsNullOrWhiteSpace(opts.ApiKey))
-            {
-                throw new InvalidOperationException("AzureAI:ApiKey is required.");
-            }
 
             return new AzureOpenAIClient(
                 new Uri(opts.Endpoint),

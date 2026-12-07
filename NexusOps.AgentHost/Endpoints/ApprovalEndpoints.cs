@@ -26,11 +26,19 @@ public static class ApprovalEndpoints
             }
             catch (RequestTimeoutException)
             {
-                // The decision was recorded (the saga transitioned out of AwaitingApproval before
-                // execution even began) -- the caller just did not see the outcome in time.
+                // The outcome is unknown, so never claim the approval was recorded. MassTransit
+                // defaults a request's TimeToLive to its timeout, so ApproveOrderAction can expire
+                // unread in RabbitMQ (orchestrator down, restarting, or backlogged) with the saga
+                // still AwaitingApproval -- or it may have been applied with execution still
+                // running. Retrying is safe either way: Approve is handled only During
+                // (AwaitingApproval); in Executing, Completed, Rejected, or Failed-after-execution
+                // it answers AlreadyDecided (ExecutionOutcome is carried only once execution has
+                // finished: Completed, or Failed -- which always has one -- and is null while
+                // Executing or Rejected). If the first request expired unread, a retry applies
+                // the decision normally. Wording parallels /reject.
                 return Results.Problem(
-                    title: "Timed out waiting for execution to finish.",
-                    detail: $"The approval for reference {id} was recorded, but execution did not finish within the timeout. Check the order directly for its current state.",
+                    title: "Timed out waiting for the workflow orchestrator.",
+                    detail: $"The approval for reference {id} could not be confirmed within the timeout. It is safe to retry — a decision is only ever applied once. You can also check the order directly for its current state.",
                     statusCode: StatusCodes.Status504GatewayTimeout);
             }
         })
