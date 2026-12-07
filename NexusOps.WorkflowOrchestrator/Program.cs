@@ -81,9 +81,10 @@ var app = builder.Build();
 // equivalent migration is CREATE TABLE IF NOT EXISTS (008-order-investigation-outbox research.md
 // Decision 4 -- both contexts share these physical tables). Running OrderAction first means it
 // always creates them normally; OrderInvestigation's migration then finds them already present and
-// no-ops. Should OrderAction ever be deleted (this project's own domain-pluggability precedent
-// permits it), OrderInvestigation's migration becomes the one that actually creates the tables --
-// self-healing either way, but only if OrderAction runs first whenever it exists.
+// no-ops. Should OrderAction ever be deleted (which would also need this file's other OrderAction
+// references removed -- see ISSUES.md QUA-7; no such deletion is recorded as having been run),
+// OrderInvestigation's migration becomes the one that actually creates the tables -- self-healing
+// either way, but only if OrderAction runs first whenever it exists.
 using (var scope = app.Services.CreateScope())
 {
     await scope.ServiceProvider.GetRequiredService<OrderActionDbContext>().Database.MigrateAsync();

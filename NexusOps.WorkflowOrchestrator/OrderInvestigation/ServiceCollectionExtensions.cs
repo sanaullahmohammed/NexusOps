@@ -4,9 +4,14 @@ using NexusOps.Contracts.Messages;
 namespace NexusOps.WorkflowOrchestrator.OrderInvestigation;
 
 /// <summary>
-/// The single seam between the domain-agnostic host and this feature's Order-specific saga
-/// (research.md Decision 5). Deleting the <c>OrderInvestigation</c> folder and this one
-/// registration call is the whole removal story -- nothing else in the host references it.
+/// The registration seam between the host and this feature's Order-specific saga
+/// (research.md Decision 5). It is NOT the only thing in the host that references this saga:
+/// <c>Program.cs</c> also names <c>OrderInvestigationDbContext</c> (<c>AddNpgsqlDbContext</c>,
+/// <c>MigrateAsync</c>) and <c>OrderInvestigationSagaState</c> (<c>Exclude&lt;T&gt;</c> and a
+/// manual <c>ReceiveEndpoint</c> with <c>UseEntityFrameworkOutbox</c>), and this saga's EF
+/// migrations live in the project-root <c>Migrations/</c> folder, typed against
+/// <c>OrderInvestigationDbContext</c>. Deleting this folder therefore needs those edits too,
+/// and no such deletion is recorded as having been run (ISSUES.md QUA-7).
 /// </summary>
 public static class ServiceCollectionExtensions
 {

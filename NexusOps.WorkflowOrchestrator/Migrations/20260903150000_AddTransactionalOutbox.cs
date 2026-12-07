@@ -13,9 +13,9 @@ namespace NexusOps.WorkflowOrchestrator.Migrations
     /// <c>OrderActionDbContext</c>'s own migration (feature 006) already creates them. It is written
     /// with <c>CREATE TABLE/INDEX IF NOT EXISTS</c> instead, so that <c>OrderInvestigationDbContext</c>
     /// does not silently depend on <c>OrderActionDbContext</c>'s migration having run first, or on the
-    /// <c>OrderAction</c> folder continuing to exist at all: per this project's own domain-pluggability
-    /// principle (Constitution V), documented everywhere as "delete the folder and its one
-    /// registration call", `OrderAction` really can be deleted, and applying only this context's
+    /// <c>OrderAction</c> folder continuing to exist at all: the project intends each saga to be
+    /// removable (Constitution V's intent, only partially met -- see ISSUES.md QUA-7), so if
+    /// `OrderAction` is ever deleted, applying only this context's
     /// migrations against a fresh database must not leave the investigation saga's own outbox
     /// tables missing -- the exact failure this feature exists to fix, reintroduced at the schema
     /// level instead of the timing level.

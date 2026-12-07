@@ -1,8 +1,8 @@
 # NexusOps
 
-A domain-agnostic AI agent orchestrator that separates cognition from durable workflow execution. An AI agent handles natural language understanding and tool selection. A message-driven saga orchestrator handles long-running workflows, approval gates, failure recovery, and compensation. The two meet at a clean boundary — the agent publishes commands to a message bus when work needs durability, and queries workflow status when results are needed.
+An AI agent orchestrator, designed to be domain-agnostic (partially met today — see [ISSUES.md QUA-7](ISSUES.md#qua-7)), that separates cognition from durable workflow execution. An AI agent handles natural language understanding and tool selection. A message-driven saga orchestrator handles long-running workflows, approval gates, failure recovery, and compensation. The two meet at a clean boundary — the agent publishes commands to a message bus when work needs durability, and queries workflow status when results are needed.
 
-Ships with an **E-Commerce Operations** sample domain. The same orchestration core can be swapped to any domain by replacing the domain services, seed data, and tool definitions.
+Ships with an **E-Commerce Operations** sample domain. The orchestration core is designed to be reusable for another domain by replacing the domain services, seed data, and tool definitions, but that is only partly true today: a new domain would also need core changes (see [ISSUES.md QUA-7](ISSUES.md#qua-7)).
 
 ---
 
@@ -227,7 +227,7 @@ curl -X POST http://localhost:<port>/api/chat \
 
 **Saga communication over AMQP.** When sagas dispatch work to domain services, commands flow over RabbitMQ — not HTTP. Full delivery guarantees, retry, and dead-letter handling.
 
-**Domain-pluggable architecture.** The orchestration core (Agent Host, Workflow Orchestrator, Aspire AppHost) is domain-agnostic. The E-Commerce domain is a swappable sample pack. Same architecture works for FinOps, ServiceOps, or SupportOps.
+**Domain-pluggable architecture (aspiration, partially met).** The orchestration core (Agent Host, Workflow Orchestrator, Aspire AppHost) is designed to be domain-agnostic, with the E-Commerce domain as a replaceable sample pack, and the same architecture should suit FinOps, ServiceOps, or SupportOps. Today that is only partly true: the core still hardcodes the e-commerce tools, HTTP clients, approval endpoints, system prompt, and per-saga wiring, so a new domain would need core changes. See [ISSUES.md QUA-7](ISSUES.md#qua-7).
 
 ---
 

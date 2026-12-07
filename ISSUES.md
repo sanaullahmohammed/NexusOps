@@ -3,11 +3,22 @@
 A self-audit of known defects, gaps, and proposed improvements. Recorded so they are explicit and
 ranked rather than discovered later.
 
-**Audited against:** `424edfc` (2026-09-04) · **Audit date:** 2026-09-09
-**Verification at audit time:** `dotnet build` clean · unit tests 174/174 · integration tests 4/4 ·
-live evaluation 24/24 (100%) against the full Aspire stack on `gpt-5.4-nano`.
+**Audited against, by pass:** - **First pass:** `424edfc` (2026-09-04) · audit date 2026-09-09 -
+**Second pass** ([SEC-5](#sec-5), [REL-7](#rel-7), [REL-8](#rel-8), [QUA-7](#qua-7), added in #90):
+written against `afc1541` (#89), the master tip after #88's SEC-4 fix - **Third pass** (corrections
+to the second pass, plus [REL-9](#rel-9)): `87ab634` (2026-12-07)
 
-Every finding cites `file:line` against that tree. Line numbers drift; the named symbols do not.
+**Verification at first-pass audit time:** `dotnet build` clean · unit tests 174/174 · integration
+tests 4/4 · live evaluation 24/24 (100%) against the full Aspire stack on `gpt-5.4-nano`. Not
+re-run for the second or third pass; the third pass re-read the cited code at `87ab634` and built
+`NexusOps.WorkflowOrchestrator` after its comment-only edits.
+
+Each finding cites `file:line` against the tree of the pass that last revised it: `424edfc` unless
+the entry says otherwise, and `87ab634` for entries the third pass rewrote (SEC-4's note, SEC-5,
+REL-6 to REL-9, QUA-7, ACC-1). Entries not revised since the first pass were not re-verified in the
+third. Line numbers drift; the named symbols do not. SEC-5 in particular **cannot be reproduced at
+`424edfc`**, whose tracked `appsettings.Development.json` still held a real endpoint and deployment
+name; it is true only after #88.
 
 ## How to read this
 
@@ -39,22 +50,23 @@ are listed as `accepted` with the reasoning, not as defects. The distinction bet
 | [SEC-2](#sec-2) | high | open | Session identifiers are unauthenticated, unrevocable bearer tokens |
 | [SEC-3](#sec-3) | high | open | No rate limiting or prompt-size cap on a paid model endpoint |
 | [SEC-4](#sec-4) | low | **fixed-in-#88** | Tracked `appsettings.Development.json` had drifted from its documented placeholder shape |
-| [SEC-5](#sec-5) | medium | open | Startup validation cannot recognise the placeholders it now ships |
+| [SEC-5](#sec-5) | medium | open | AzureAI configuration is never validated at startup; the lazy guards miss the placeholders |
 | [REL-1](#rel-1) | medium | open | Retry coverage stops exactly at the network legs |
 | [REL-2](#rel-2) | medium | open | Session store has a lost-update race |
 | [REL-3](#rel-3) | medium | open | Approval sagas park in `AwaitingApproval` forever |
 | [REL-4](#rel-4) | medium | open | Compensation failure is silent — no dead-letter, no alert |
 | [REL-5](#rel-5) | medium | open | No idempotency keys on mutation legs |
-| [REL-6](#rel-6) | medium | open | No health check on the model provider |
-| [REL-7](#rel-7) | high | open | The model provider is an unmitigated single point of failure |
-| [REL-8](#rel-8) | low | open | Approval blocks an HTTP request on a distributed workflow |
+| [REL-6](#rel-6) | medium | open | No signal on model-provider reachability |
+| [REL-7](#rel-7) | medium | open | The model provider is an unmitigated single point of failure for the chat surface |
+| [REL-8](#rel-8) | — | accepted | Approval and tool calls block an HTTP request on a saga round-trip |
+| [REL-9](#rel-9) | medium | open | `/approve`'s timeout response claimed an unconfirmed approval was recorded |
 | [QUA-1](#qua-1) | medium | open | Nothing tests the system prompt's behavioural constraints |
 | [QUA-2](#qua-2) | medium | open | Evaluation dataset is saturated |
 | [QUA-3](#qua-3) | low | open | Nine hardcoded timeouts, none configurable |
 | [QUA-4](#qua-4) | low | open | History trimming is turn-counted, not token-counted |
 | [QUA-5](#qua-5) | low | open | `notification-service` and `frontend` have no tests |
 | [QUA-6](#qua-6) | low | open | Tool results enter model context undelimited |
-| [QUA-7](#qua-7) | low | open | Domain pluggability is partial |
+| [QUA-7](#qua-7) | medium | open | The orchestration core is not domain-agnostic, against Constitution Principle V's MUST |
 | [ACC-1](#acc-1) | — | accepted | Domain services are in-memory |
 | [ACC-2](#acc-2) | — | accepted | `NexusOps.Server` and `frontend/` are scaffold |
 
@@ -163,10 +175,12 @@ dotnet user-secrets set "AzureAI:Endpoint"       "<your-endpoint>"
 dotnet user-secrets set "AzureAI:DeploymentName" "<your-deployment>"
 ```
 
-> **Note for existing clones.** Only `ApiKey` has an environment-variable fallback
-> (`AZURE_AI_FOUNDRY_API_KEY`); `Endpoint` and `DeploymentName` are read from configuration only. A
-> working checkout that relied on the tracked values must set the two user secrets above, or
-> AgentHost will start and then fail on the first model call.
+> **Note for existing clones.** All three settings bind from the environment through standard
+> configuration (`AzureAI__Endpoint`, `AzureAI__DeploymentName`, `AzureAI__ApiKey`); `ApiKey`
+> additionally has the unprefixed alias `AZURE_AI_FOUNDRY_API_KEY`. A working checkout that relied on
+> the tracked values must set the two user secrets above (or those environment variables), or
+> AgentHost will start and then fail on the first model call. That was the behaviour when this was
+> fixed; once [SEC-5](#sec-5)'s fix lands it fails at startup instead.
 
 **Why this is an improvement beyond closing the drift.** A fresh clone previously needed one secret
 and now needs three. That is the right direction: README §2 already documented all three, so the
@@ -178,43 +192,63 @@ moves from "works by accident on the author's machine, and fails confusingly for
 
 ---
 
-### SEC-5
-**Startup validation cannot recognise the placeholders it now ships.** · `medium` · `open`
+### SEC-5 **AzureAI configuration is never validated at startup, and the lazy guards miss the
+placeholders it ships.** · `medium` · `open`
+
+*Fix: feature 013 (`specs/013-azureai-validation-approve-timeout/`), pending merge.*
+
+There is no startup validation of `AzureAIOptions`. The only `ValidateOnStart` in AgentHost covers
+`ConversationSessionOptions` (`NexusOps.AgentHost/Program.cs:48-51`). The `AzureAI` guards live inside
+the singleton factory for `AzureOpenAIClient` (`Extensions/AgentServiceExtensions.cs:29-51`), which
+runs only when something first resolves the client, and nothing does at boot. So a bad setting
+surfaces at the first `POST /api/chat` as a 500, while `/health` reports `Healthy` (readiness is
+the `self` check alone).
 
 Since [SEC-4](#sec-4)'s fix, the tracked `NexusOps.AgentHost/appsettings.Development.json` ships
 `<your-endpoint>` and `<your-deployment>`. Neither is whitespace, so both pass the
-`string.IsNullOrWhiteSpace` guards in `AgentServiceExtensions.AddAgentServices` and flow through to
-`new Uri(opts.Endpoint)`.
+`string.IsNullOrWhiteSpace` guards (`AgentServiceExtensions.cs:33-46`).
 
-**Impact.** A fresh clone that sets only `AzureAI:ApiKey` — which is what most setup muscle memory
-does, since that is the one secret the README emphasises — fails during DI resolution with:
+**Impact.** A fresh clone that sets only `AzureAI:ApiKey` fails at the first chat request with:
 
 ```
 UriFormatException: Invalid URI: The format of the URI could not be determined.
 ```
 
-rather than the `"AzureAI:Endpoint is required."` the validation block exists to produce. The
-failure is also deferred: `AzureOpenAIClient` is a singleton resolved lazily, so on a full Aspire
-run it surfaces behind whatever else fails first, not at startup.
+rather than the `"AzureAI:Endpoint is required."` the guard exists to produce (`new Uri(opts.Endpoint)`
+at `:49`). The `<your-deployment>` placeholder passes every guard and is handed to
+`GetChatClient`; by reading the code (not reproduced) it fails only on the first call to Azure. An
+operator sees a healthy service and a 500 on the first real request.
 
-`ApiKey` is the only setting with both a placeholder check (`opts.ApiKey == "<your-api-key>"`) and
-an environment-variable fallback (`AZURE_AI_FOUNDRY_API_KEY`). `Endpoint` and `DeploymentName` have
-neither.
+`ApiKey` is not covered either, despite the `<your-api-key>` comparison at `:19`. That comparison
+only decides whether to read the `AZURE_AI_FOUNDRY_API_KEY` fallback and rejects nothing; with the
+variable unset the placeholder passes the whitespace guard and fails later as a 401 from Azure.
+
+All three settings already bind from the environment through standard configuration
+(`AzureAI__Endpoint`, `AzureAI__DeploymentName`, `AzureAI__ApiKey`), so there is no missing
+environment-variable fallback to add.
 
 **This is a direct consequence of SEC-4's fix**, and worth stating plainly: making the tracked file
-honest was correct, and validation did not keep up with it. Recording it is cheaper than having the
-next clone discover it.
+honest was correct, and validation did not keep up with it. The lazy-guard gap predates it, though;
+SEC-4's fix only made it reachable on a fresh clone.
 
-**Proposed fix.** Extend the existing placeholder detection to all three settings, and treat a
-placeholder as absent so the intended message is produced. Guard the `Uri` construction with
-`Uri.TryCreate(..., UriKind.Absolute, out _)` so a malformed endpoint reports which setting is wrong
-rather than surfacing a bare `UriFormatException`. Optionally give `Endpoint`/`DeploymentName` the
-same environment-variable fallback `ApiKey` has, which would also simplify container configuration.
+**Where the incomplete setup comes from.** Not only "muscle memory": README §2 lists all three
+secrets. The entry points that prescribe the incomplete one are CLAUDE.md's "Running the
+Application" (`CLAUDE.md:96-98`, loaded into every agent session, sets only the key and says
+Endpoint and DeploymentName "may live in appsettings", where they are placeholders) and the
+Evaluation runner's SKIPPED banner (`NexusOps.Evaluation/ConsoleReport.cs:26`, step 1 sets only the
+key). Fixing the README alone would not have closed it.
 
-**Effort.** Low — one method, and the failure is already reproducible.
+**Proposed fix.** Options validation with `ValidateOnStart`: treat a placeholder as absent for all
+three settings, require `Endpoint` to be an absolute URI, and fail startup naming the offending key.
+A `Uri.TryCreate` inside the factory would improve the message but keep the deferral (the process
+would still start healthy and fail on the first chat), so it is not the fix. Correct the two entry
+points above in the same change. Feature 013 implements this.
+
+**Effort.** Low.
 
 *Verified by execution 2026-09-09: `new Uri("<your-endpoint>")` throws
-`UriFormatException: Invalid URI: The format of the URI could not be determined.`*
+`UriFormatException: Invalid URI: The format of the URI could not be determined.` The deferral
+and the entry-point sources were re-read at `87ab634` in the third pass.*
 
 ---
 
@@ -350,80 +384,173 @@ and record applied mutations, so a redelivery is recognised rather than merely h
 ---
 
 ### REL-6
-**No health check on the model provider.** · `medium` · `open`
+**No signal on model-provider reachability.** · `medium` · `open`
 
 `NexusOps.AgentHost/Program.cs` calls a bare `MapDefaultEndpoints()`. AgentHost's readiness is
 therefore the `self` check alone. Nothing anywhere health-checks Azure AI Foundry reachability.
 
-**Impact.** AgentHost reports `Healthy` while the model provider is unreachable — the state in which
-it can do nothing at all. An orchestrator would route traffic to it; the Aspire dashboard shows
-green; every request returns 500.
+**Impact.** AgentHost reports `Healthy` while the model provider is unreachable. In that state
+`/api/chat` and all nine tools fail, but the approval endpoints do not (see [REL-7](#rel-7)). The
+Aspire dashboard shows green and every chat request returns 500, and nothing says why.
 
-**This is an inconsistency with the project's own stated principle.** `ServiceDefaults/Extensions.cs`
-argues, correctly, that readiness should reflect what a host structurally requires — and applies it
-twice: `WorkflowOrchestrator` opts into bus-inclusive readiness because it cannot function without
-the bus, and `notification-service` gates its readiness on AMQP connectivity for the same reason.
+**This is an inconsistency with the project's own stated principle, with a constraint on the fix.**
+`ServiceDefaults/Extensions.cs` argues, correctly, that readiness should reflect what a host
+structurally requires: `WorkflowOrchestrator` opts into bus-inclusive readiness because it cannot
+function without the bus, and `notification-service` gates its readiness on AMQP connectivity for the
+same reason. The bus is *excluded* from AgentHost's readiness because "the bus is one of several
+capabilities, not the reason they exist", and a broker blip must not pull working endpoints out of
+rotation.
 
-The bus being *excluded* from AgentHost's readiness is deliberate and correct, and the same file says
-why: "the bus is one of several capabilities, not the reason they exist — their Direct-path HTTP
-endpoints work fine with the broker down, so a broker blip must not pull them out of rotation." The
-principle is applied there. It is simply never applied to the one dependency AgentHost genuinely
-cannot operate without.
+The same reasoning applies to the model provider. It is not the one dependency AgentHost cannot
+operate without: the approval endpoints depend only on `IRequestClient<…>` and keep working through a
+Foundry outage. A probe tagged `ready` would take them out of rotation exactly when an operator may
+most need to decide pending approvals. The earlier version of this entry proposed that probe and was
+wrong to.
 
-**Proposed fix.** A health check probing the configured Foundry endpoint, tagged `ready`, cached
-briefly so readiness probes do not amplify into provider calls. Startup validation already fails fast
-on missing configuration; this covers the running case.
+**Proposed fix.** Surface provider reachability without gating readiness. Note how the endpoints are
+wired: `MapDefaultEndpoints` (`ServiceDefaults/Extensions.cs:88-116`) serves `/health` with
+`ready`-tagged checks only (AgentHost also excludes `masstransit`) and `/alive`, Development only,
+with `live`-tagged checks only. A check tagged neither is served by *no* endpoint, so it would not
+reach the dashboard, which polls `/health` through the AppHost's `WithHttpHealthCheck("/health")`.
+Options that would actually surface:
+- a `ready`-tagged check capped at `Degraded`. ASP.NET Core maps `Degraded` to HTTP 200 by default,
+  so readiness holds and the JSON body (`WriteHealthResponse`) says `degraded`. Consumers that read
+  only the status code (the AppHost probe, Kubernetes) will not see it;
+- a separately tagged and separately mapped endpoint for the provider check;
+- a metric/alert on the chat client's failures.
+
+Whichever is chosen, it must not return a failing status from the readiness path. Cache the probe
+briefly so health polling does not amplify into provider calls. Configuration problems are a
+separate, startup-time matter, and startup validation does not currently fail fast on missing
+configuration (see [SEC-5](#sec-5)); that becomes true once feature 013 lands, and this entry covers
+only the running case.
 
 **Effort.** Low.
 
 ---
 
-### REL-7
-**The model provider is an unmitigated single point of failure.** · `high` · `open`
+### REL-7 **The model provider is an unmitigated single point of failure for the chat surface.** ·
+`medium` · `open`
 
 Every request through `/api/chat` is a call to a single Azure AI Foundry deployment. There is no
-fallback provider, no degraded mode, no cached-response path, and no circuit breaker.
+second deployment, no degraded response, no cached-response path, no circuit breaker, and no
+application-configured retry or timeout policy on the chat client. Only the Azure OpenAI SDK's own
+default retry policy applies: AgentHost builds `AzureOpenAIClient` with default options and
+transport, so `ServiceDefaults`' `AddStandardResilienceHandler` (an `IHttpClientFactory` handler)
+does not reach it.
 
-**Impact.** Foundry unavailable means the product is entirely unavailable — not degraded. This is a
-sharper dependency than Redis, whose failure *is* explicitly designed for (the store distinguishes
-`Missing` from `Unavailable`, keeps the caller's session id, and runs stateless), and sharper than
-RabbitMQ, whose failure leaves the Direct path serving.
+**Impact.** Foundry unavailable means `/api/chat` and all nine tools are unavailable. The product is
+**degraded, not entirely down**: `POST /api/approvals/{id}/approve|reject`
+(`NexusOps.AgentHost/Endpoints/ApprovalEndpoints.cs`) depend only on `IRequestClient<…>`, never on
+`IAgentService` or `AIAgent`, so pending approvals can still be decided, and the sagas and domain
+services keep running. What is lost is the ability to *start* anything (no agent to receive or route a
+request), not the ability to finish what is already pending. This is a sharper dependency than Redis,
+whose failure *is* explicitly designed for (the store distinguishes `Missing` from `Unavailable`,
+keeps the caller's session id, and runs stateless), and sharper than RabbitMQ, whose failure leaves
+the Direct path serving.
 
 **The contrast is the point.** Redis got a designed failure mode because someone asked what absent
 versus unreachable should mean. The model dependency never had that question asked of it, and it is
-the hardest dependency in the system. Compounds with [REL-6](#rel-6): nothing even reports the
-provider as unreachable.
+the hardest dependency to mitigate. Compounds with [REL-6](#rel-6): nothing reports the provider as
+unreachable.
 
-**Proposed fix.** `AIAgent` is constructed in one place (`AgentServiceExtensions`), so a second
-provider behind the same `Microsoft.Extensions.AI` abstraction is a contained change. The hard part
-is behavioural rather than structural — a different model routes differently, so a failover silently
-changes tool-selection behaviour unless each provider carries its own evaluation baseline (see
-[QUA-2](#qua-2)). Decide explicitly whether a *worse but available* agent beats an error; for reads
-probably yes, for anything approaching a mutation, failing is safer than routing unpredictably.
+**Constraint on the fix.** `constitution.md`'s Tech Stack Constraints fix the Model Provider as Azure
+AI Foundry via `AzureOpenAIClient` and say it "MUST NOT be substituted without a constitution
+amendment". A non-Foundry fallback provider is therefore not a contained code change: it needs an
+amendment first. (An earlier version of this entry, and E-3, called it one.)
+
+**Proposed fix.** Mitigations that stay inside the constitution: a second Foundry deployment
+(another region or resource, with its own endpoint, so a second `AzureOpenAIClient` instance of the
+same type); a circuit breaker on the chat client, so an outage fails fast (the SDK's default retry
+means each failing request retries before it fails, so retry alone does not do that), with an
+explicit retry/timeout budget if the defaults are wrong for chat; and an explicit, honest degraded
+response from `/api/chat` that says the agent is unavailable and points at the approval endpoints. A
+second *model* still routes differently, so any failover needs its own evaluation baseline (see
+[QUA-2](#qua-2)). Keep the judgement explicit: a *worse but available* agent probably beats an error
+for reads; for anything approaching a mutation, failing is safer than routing unpredictably. If a
+non-Foundry provider is wanted regardless, amend the constitution first.
+
+**Severity.** Lowered from `high`. The legend reserves `high` for "blocks any real deployment", and a
+single-provider dependency with a working approval path and available mitigations does not; it is a
+reliability gap (`medium`).
 
 **Effort.** Medium — small structurally, real work to do responsibly.
 
+*This is the single home for provider-fallback analysis; see [E-3](#enhancements).*
+
 ---
 
-### REL-8
-**Approval blocks an HTTP request on a distributed workflow.** · `low` · `open`
+### REL-8 **Approval and tool calls block an HTTP request on a saga round-trip — deliberate,
+accepted.** · `accepted`
 
-`POST /api/approvals/{id}/approve` holds the connection until the execution consumer reports a
-final outcome — up to the 25s client timeout.
+*Retitled and reclassified in the third pass; the original filed this as a `low` defect.*
 
-**Impact.** The behaviour is deliberate and defensible: an operator approving a refund wants to know
-it *happened*, and the response carries the real `OrderActionExecutionOutcome` rather than an
-acknowledgement. It also forced the two carefully-distinguished 504 messages, which are good.
+`POST /api/approvals/{id}/approve` holds the connection until the execution consumer reports a final
+outcome, up to the 25s client timeout (`Program.cs:69`); `/reject` waits up to 5s (`Program.cs:70`).
+This is the standard AgentHost-to-saga pattern in this codebase, not an exception to it:
+`investigate_order_root_cause` waits up to 12s (`Tools/OrderTools.cs:22,101-103`) and the refund and
+cancellation request tools up to 10s (`OrderTools.cs:29`). Feature 006's `research.md` Decision 3
+records `/approve` as directly mirroring feature 005's Decision 2, the original request-client design.
 
-But it couples an HTTP request's lifetime to a distributed workflow's — precisely the coupling the
-rest of the architecture exists to avoid — and it does not survive volume or the longer approval
-windows [REL-3](#rel-3) contemplates. It optimises for demonstration.
+**Reasoning.** An operator approving a refund wants to know it *happened*, so the response carries the
+real `OrderActionExecutionOutcome` rather than an acknowledgement, and it forced the two
+carefully-distinguished 504 messages (but see [REL-9](#rel-9)). Decision 3 rejected the alternative,
+"approve/reject publish fire-and-forget commands and the caller polls", for two recorded reasons: it
+adds a second HTTP surface plus poll-interval latency "for no benefit over a bounded
+request/response", and it breaks the "one curl call, one true answer" verification story. A
+202-plus-webhook design pays the first cost too (a webhook adds a surface and a receiver) and does
+not answer the second, so it is not proposed here.
 
-**Proposed fix.** `202 Accepted` plus a subscription or webhook for the outcome, with the blocking
-form retained as an opt-in for interactive use. Pairs with REL-3: once approvals can be long-lived,
-blocking stops being tenable at all.
+An earlier version of this entry called the blocking "precisely the coupling the rest of the
+architecture exists to avoid" and said it "does not survive the longer approval windows [REL-3]
+contemplates". Both were wrong. The pattern is the architecture's own, and `/approve` blocks only for
+*post-decision* execution (`OrderActionSaga.cs`: `During(AwaitingApproval, When(Approve)…)` →
+`Executing`, a three-leg chain of about 15s under the 25s client), however long the request sat
+pending. A request pending for three days blocks for the same time as one approved at once.
 
-**Effort.** Medium — changes the client contract.
+**Costs, stated honestly.**
+- A connection is held for up to the timeout (25s worst case on `/approve`).
+- A timeout leaves the outcome ambiguous, so the wording of each timeout response must be exact.
+  [REL-9](#rel-9) shows it once was not.
+- The budget is enforced only by comments (see [QUA-3](#qua-3)); changing one leg silently invalidates
+  the outer figure.
+
+**Reopen if** [REL-1](#rel-1)'s retries or extra legs push the worst case past what a request can
+reasonably hold, or volume testing shows connection pressure. Reopening means answering Decision 3's
+two recorded reasons, not only proposing 202-plus-webhook.
+
+---
+
+### REL-9
+**`/approve`'s timeout response claimed an unconfirmed approval was recorded.** · `medium` · `open`
+
+*Fix: feature 013 (`specs/013-azureai-validation-approve-timeout/`), pending merge.*
+
+On a `RequestTimeoutException`, `ApprovalEndpoints.cs:27-34` returns a 504 whose detail says "The
+approval for reference {id} was recorded, but execution did not finish within the timeout". The
+comment at `:29-30` asserts "the decision was recorded (the saga transitioned out of
+`AwaitingApproval`…)". That is only true if the saga consumed the message. `/reject`'s wording at
+`:52-59` is correct by contrast: it says the rejection "could not be confirmed" and is safe to retry.
+
+MassTransit's request `TimeToLive` defaults to the request timeout (the XML doc on
+`IRequestPipeConfigurator.TimeToLive`: "by default is equal to the request timeout"). The `/approve`
+client's timeout is 25s (`Program.cs:69`). So if `ApproveOrderAction` is not consumed within 25s
+(orchestrator down, restarting, running its pre-bus `MigrateAsync`, or backlogged), the broker
+expires it unread. Nothing is approved and the saga stays in `AwaitingApproval`, yet the operator is
+told the approval was recorded.
+
+**Impact.** A false confirmation on the path that moves money. The operator believes a refund is
+approved and will not retry; the request sits pending, and under [REL-3](#rel-3) nothing ever
+expires it. The timeout also cannot distinguish "never consumed" from "consumed, execution slow".
+
+**Proposed fix.** Word the `/approve` 504 like `/reject`'s: the outcome could not be confirmed;
+check the order, or retry. Retrying `/approve` is safe (006's Decision 4): if the first attempt did
+run, the retry answers `AlreadyDecided`, carrying the execution outcome only once execution has
+finished (`Completed`/`Failed`); while the saga is still `Executing` that outcome is null
+(`OrderActionSaga.AlreadyDecidedResult`, `OrderActionSaga.cs:227-247`). Feature 013 implements the
+wording change.
+
+**Effort.** Trivial.
 
 ---
 
@@ -564,32 +691,81 @@ contents as data. Revisit properly before any real data source is connected.
 
 ---
 
-### QUA-7
-**Domain pluggability is partial.** · `low` · `open`
+### QUA-7 **The orchestration core is not domain-agnostic, against Constitution Principle V's
+MUST.** · `medium` · `open`
 
-Constitution Principle V and this repository's documentation describe the orchestration core as
-domain-agnostic, with the e-commerce domain as a swappable sample pack.
+*Retitled and reframed in the third pass. The earlier entry (`Domain pluggability is partial`, `low`)
+called the saga seam genuine and the remaining gap a documentation matter. Both were overstated.*
 
-**The saga seam genuinely holds.** Each saga is one folder plus one registration call, `OrderAction`
-re-registers `IRequestClient<RequestOrderFinding>` itself rather than depending on
-`OrderInvestigation`'s registration specifically so it stays independently deletable, and feature
-008's outbox migration is hand-written `CREATE TABLE IF NOT EXISTS` precisely so deleting one folder
-cannot break the other. That is a seam someone actually tested.
+Principle V (`.specify/memory/constitution.md:67-76`) says the orchestration core, `NexusOps.AppHost`,
+`NexusOps.AgentHost`, and `NexusOps.WorkflowOrchestrator`, "MUST remain domain-agnostic"; that
+domain-specific code "(service implementations, tool definitions, seed data, agent instructions)"
+MUST be isolated so it can be swapped without modifying the core; and that adding a domain "MUST NOT
+require changes to AppHost, AgentHost, or WorkflowOrchestrator internals". The README and CLAUDE.md
+repeat the claim. At `87ab634` it does not hold.
 
-**Three things are not domain-agnostic**, and the claim should name them:
-
-1. `AzureAIOptions.AgentInstructions` — the system prompt hardcodes order/inventory/product routing
+**Domain-bound surfaces inside the core:**
+1. **AgentHost tools.** `Tools/ToolHandlerExtensions.cs:10-66` hardcodes `OrderTools`,
+   `InventoryTools`, `ProductTools` and the nine-tool list.
+2. **AgentHost HTTP clients.** Named clients for the order, inventory and product services
+   (`Program.cs:36-41`).
+3. **AgentHost approval surface.** The order-specific approval endpoints and their request clients
+   (`Endpoints/ApprovalEndpoints.cs`; `Program.cs:69-70`).
+4. **System prompt.** `AzureAIOptions.AgentInstructions` hardcodes order/inventory/product routing
    rules, including the three-way disambiguation between the order tools.
-2. `NexusOps.Evaluation/Data/eval-cases.json` — all 24 cases are e-commerce.
-3. `NexusOps.Contracts/SeedDataConstants.cs` — shared across all three domain services.
+5. **AppHost.** `AppHost.cs` wires the e-commerce services directly.
+6. **WorkflowOrchestrator.** `Program.cs` carries per-saga wiring (below).
 
-**Impact.** Low in practice; the risk is overclaiming. "Fully domain-pluggable" is not supportable;
-"the saga seam is pluggable, and three domain-specific surfaces would need replacing" is.
+**Outside the core as Principle V defines it** (domain-specific code that is meant to be swapped, so
+not violations): `NexusOps.Evaluation/Data/eval-cases.json` (all 24 cases are e-commerce) and
+`NexusOps.Contracts/SeedDataConstants.cs` (shared across the domain services). They are still
+things a second domain would have to replace.
 
-**Proposed fix.** Documentation first — state the three. If pluggability is ever exercised for real,
-the prompt's routing section is the piece that most wants extracting into a per-domain file.
+**The saga seam is only partly decoupled, and its deletion test was never recorded as run.**
+`WorkflowOrchestrator/Program.cs` references each saga in five places beyond the one `AddXSaga()`
+call: the `using`, an `AddNpgsqlDbContext<…>`, an `Exclude<…SagaState>`, a manual `ReceiveEndpoint`
+with `UseEntityFrameworkOutbox`, and a `MigrateAsync` whose order is required (`OrderAction` first).
+OrderInvestigation's migrations live in the root `Migrations/` folder, typed against
+`OrderInvestigationDbContext`, so deleting `OrderInvestigation/` breaks the build.
+`OrderInvestigation/ServiceCollectionExtensions.cs` disables its own inbox cleanup and relies on
+`OrderAction`'s `InboxCleanupService`, so deleting `OrderAction/` would silently stop cleanup of the
+shared inbox table. The earlier text ("one folder plus one registration call", "deleting one folder
+cannot break the other", "a seam someone actually tested") was false. The mechanical test is
+*defined*: 005's `research.md` Decision 5 (the host "contains **zero** references to … any other
+order-specific type") and 006's `checklists/constitution-approval-gate.md` CHK017. No task in the
+005, 006 or 008 `tasks.md` records running it. Decision 5's own bar was not met when written: at
+feature 005's commit `fa76d08` (#67), `Program.cs` already referenced `OrderInvestigation` outside
+the registration call in three places (the `using` of its namespace, and
+`OrderInvestigationDbContext` in `AddNpgsqlDbContext` and in `MigrateAsync`), and the migrations
+were already in the root `Migrations/`. Features 006 and 008 later added the `Exclude<…SagaState>`
+and manual `ReceiveEndpoint` references.
 
-**Effort.** Trivial for the doc; the rest only matters if a real second domain arrives.
+Two things are real, and partial: `OrderAction` re-registers `IRequestClient<RequestOrderFinding>`
+itself rather than relying on `OrderInvestigation`'s registration, and feature 008's outbox
+migration is `CREATE TABLE IF NOT EXISTS` so it does not depend on `OrderAction`'s having run. Each
+removes one coupling; neither makes a folder deletable.
+
+**Impact.** A ratified MUST is not met, and the repository's headline claim ("domain-agnostic",
+"swappable sample pack") is false as stated; this is why it is `medium`, not the `low` it had. It is
+a conformance gap, not a runtime defect (nothing malfunctions; the cost lands on the first person to
+add a second domain, or to delete a saga). The legend fits neither `high` nor cleanly `medium`;
+`medium` is chosen because a constitutional MUST that every plan's Constitution Check asserts
+("Is the orchestration core left domain-agnostic?") is not "quality, cost, or ergonomics".
+
+**Constitution tension.** Recorded in CLAUDE.md's "Flagged: Constitution Tensions" as **#5, open**.
+The choice, refactoring toward a real domain-pack seam or amending Principle V to describe the seam
+that exists, is a governance decision and is deliberately not made here. Until it is, the README,
+CLAUDE.md and the saga doc comments qualify their claims (third pass).
+
+**Proposed fix.** Not documentation alone, since the claim is a MUST. Either (a) refactor so tools,
+named clients, the prompt, the approval surface and saga registration are supplied by a pack and the
+core discovers them, with a saga-deletion test actually written and run; or (b) amend Principle V to
+describe what exists (domain-agnostic transport and saga mechanics, with a domain-bound composition
+layer in the core). See also [ACC-1](#acc-1), reworded in the third pass so that its reasoning no
+longer leans on the "swappable sample pack" premise this entry shows does not currently hold.
+
+**Effort.** Trivial for the qualifying documentation (done in the third pass); medium to large for
+(a); small for (b), plus the amendment process.
 
 ---
 
@@ -602,8 +778,10 @@ Order, Inventory, and Product regenerate seed data per call, with mutations laye
 process-lifetime `ConcurrentDictionary` overlay (`OrderMutationOverlay`, `InventoryMutationOverlay`).
 
 **Reasoning.** Deliberate scope control, recorded in feature 006's `research.md` (Decision 7): the
-orchestration is the subject of the project and the e-commerce domain is a swappable sample pack.
-Giving three services real persistence would add CRUD with nothing to learn from.
+orchestration is the subject of the project, and giving three services real persistence would add CRUD
+with nothing to learn from. (This does not lean on the e-commerce domain being a "swappable sample
+pack": the core is not currently domain-agnostic, see [QUA-7](#qua-7). The reasoning holds without
+it.)
 
 **Consequences to state honestly.** Mutations do not survive a restart and do not exist across
 replicas. The overlay also only ever grows — it has no eviction — so a long-lived host accumulates
@@ -641,10 +819,8 @@ trail to mean anything.
 **E-2 · Approvals UI.** Build on ACC-2's scaffold. Pairs with SEC-1: authenticating the approver is
 most naturally done at a real approval surface.
 
-**E-3 · Provider fallback.** `AIAgent` is constructed in one place (`AgentServiceExtensions`), so a
-second provider behind `Microsoft.Extensions.AI` is contained. The hard part is behavioural, not
-structural: a different model routes differently, so failover silently changes behaviour unless each
-provider has its own evaluation baseline. Pairs with QUA-2.
+**E-3 · Provider fallback.** Consolidated into [REL-7](#rel-7), the single home for this analysis
+(including the constitutional constraint on substituting the model provider).
 
 **E-4 · OTEL enrichment.** Span attributes for tool invocations and saga state transitions, and
 metrics for pending-approval age (REL-3), tool-routing distribution, and per-request token cost
@@ -663,17 +839,44 @@ Findings are recorded against a specific tree so they can be re-verified rather 
 a judgement is contestable it is stated as such, with the reasoning that produced it, so a future
 reader can disagree with the conclusion rather than guess at it.
 
-Two entries were narrowed during review after the original claims proved too broad — REL-1 (the
-retry policy is live and correctly aimed; only its *reach* is the gap) and REL-6 (the bus exclusion
-is deliberate and documented; only the model-provider check is missing). Both are recorded in their
-corrected, narrower form. SEC-4 was likewise reframed once history confirmed no credential was ever
-committed and README §2 turned out to already document the placeholder shape the file had drifted
-from — which made it a drift defect with a two-minute fix rather than a disclosure to accept.
+Two entries were narrowed during the first pass's review after the original claims proved too broad
+— REL-1 (the retry policy is live and correctly aimed; only its *reach* is the gap) and REL-6 (the
+bus exclusion is deliberate and documented; only the model-provider check is missing). Both are
+recorded in their corrected, narrower form. SEC-4 was likewise reframed once history confirmed no
+credential was ever committed and README §2 turned out to already document the placeholder shape the
+file had drifted from — which made it a drift defect with a two-minute fix rather than a disclosure
+to accept.
 
-**Second pass (2026-09-09, post-#88).** Four findings added. [SEC-5](#sec-5) is a consequence of
-SEC-4's own fix — making the tracked file honest left startup validation unable to recognise the
-placeholders it now ships, so a fresh clone gets a `UriFormatException` instead of the intended
-error. A register whose first fix produced its next finding is working as intended; the alternative
-was the next clone finding it. [REL-7](#rel-7), [REL-8](#rel-8) and [QUA-7](#qua-7) close a gap in
-the other direction — they were known and written down elsewhere but absent here, which meant this
-document was quietly incomplete rather than wrong. Both directions of drift are worth checking for.
+**Second pass (2026-09-09, post-#88; written against `afc1541`).** Four findings added.
+[SEC-5](#sec-5) is a consequence of SEC-4's own fix — making the tracked file honest left the
+configuration guards unable to recognise the placeholders it now ships, so a fresh clone that sets
+only `AzureAI:ApiKey` gets a `UriFormatException` at the first chat request (not at startup) instead
+of the intended error. A register whose first fix produced its next finding is working as intended;
+the alternative was the next clone finding it. [REL-7](#rel-7), [REL-8](#rel-8) and [QUA-7](#qua-7)
+close a gap in the other direction — they were known and written down elsewhere but absent here,
+which meant this document was quietly incomplete rather than wrong. Both directions of drift are
+worth checking for.
+
+**Third pass (2026-12-07, against `87ab634`).** Twelve issues (#110, #112 to #122) were filed
+against the second pass, and the register's halves of all twelve held up on re-verification; the
+three code-side issues (#109, #111, #123) are fixed separately in feature 013. Entries corrected:
+[SEC-5](#sec-5) (its title's premise was wrong: there is no startup validation; its env-fallback and
+placeholder claims were wrong on both halves; the README was blamed while CLAUDE.md and the
+Evaluation banner prescribed the incomplete setup; its proposed fix kept the deferral), SEC-4's note
+(the same env-fallback error), [REL-6](#rel-6) and [REL-7](#rel-7) (overstated the dependency, and
+REL-6's probe would have pulled working approval endpoints out of rotation), [REL-8](#rel-8)
+(mischaracterised the project's own standard pattern and invented a dependency on approval windows),
+[QUA-7](#qua-7) (overclaimed saga independence and undercounted the domain-bound surfaces), and
+[ACC-1](#acc-1) and E-3 (ripple fixes). **Status and severity changes:** REL-7 `high` to `medium`;
+REL-8 `low`/`open` to `accepted`; QUA-7 `low` to `medium`; SEC-5 stays `medium`/`open` (fix pending in
+feature 013). **Added:** [REL-9](#rel-9) (`/approve`'s false "recorded" timeout wording, #109), so the
+register is no longer silent on a defect it had a sibling of. The live echoes of the false claims
+(README, CLAUDE.md, two doc comments, one `Program.cs` comment, one migration comment) were qualified
+or corrected in the same pass; `ROADMAP.md` still carries two, reported but not edited.
+
+The honest summary is that the second pass overclaimed in the same ways the first pass's narrowed
+entries had: it stated an absolute ("entirely unavailable", "precisely the coupling", "genuinely
+holds", "the only setting with…") where the code supported a bounded one, and several of those
+claims were checkable in minutes. This pass re-read each cited line before adopting or declining
+any claim, and it records that the register's own Notes section above promised exactly that
+discipline. It will need the same re-reading next time.
