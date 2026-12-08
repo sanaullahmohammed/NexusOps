@@ -48,7 +48,7 @@ are listed as `accepted` with the reasoning, not as defects. The distinction bet
 |---|---|---|---|
 | [SEC-1](#sec-1) | high | open | No authentication anywhere; approval gate records no decider |
 | [SEC-2](#sec-2) | high | open | Session identifiers are unauthenticated, unrevocable bearer tokens |
-| [SEC-3](#sec-3) | high | open | No rate limiting or prompt-size cap on a paid model endpoint |
+| [SEC-3](#sec-3) | high | **fixed-in-#155** | The paid model endpoint had no rate limiting or prompt-size cap |
 | [SEC-4](#sec-4) | low | **fixed-in-#88** | Tracked `appsettings.Development.json` had drifted from its documented placeholder shape |
 | [SEC-5](#sec-5) | medium | **fixed-in-#150** | AzureAI configuration was never validated at startup; the lazy guards missed the placeholders |
 | [REL-1](#rel-1) | medium | open | Retry coverage stops exactly at the network legs |
@@ -129,7 +129,10 @@ revocation is possible at all, and consider an absolute lifetime alongside the s
 ---
 
 ### SEC-3
-**No rate limiting or prompt-size cap on a paid model endpoint.** · `high` · `open`
+**The paid model endpoint had no rate limiting or prompt-size cap.** · `high` · `fixed-in-#155`
+
+*Fixed in #155 (feature 018, `specs/018-chat-cost-guardrails/`). The entry below describes the
+defect as it stood at `424edfc`.*
 
 `grep -rn "RateLimit"` returns nothing. `ChatEndpoints.cs` rejects null/whitespace prompts before
 minting a session or invoking the model — deliberately, so a malformed request costs nothing — but
@@ -143,6 +146,23 @@ toward Azure AI Foundry quota.
 **Proposed fix.** ASP.NET Core rate limiting (`AddRateLimiter`) per caller and globally; a maximum
 prompt length validated alongside the existing empty check; a configurable daily token or spend
 ceiling that fails closed.
+
+Feature 018 implemented this in #155, scoped to the chat route group (`/health`, `/alive` and the
+approval endpoints are untouched). It adds four guardrails:
+- a prompt-length cap (400);
+- a per-caller fixed-window allowance, honouring `X-Forwarded-For` only from configured trusted
+  proxies (429 with `Retry-After`);
+- a no-queue concurrency ceiling (429);
+- a daily model-*token* ceiling shared across instances through Redis, which resets at 00:00 UTC
+  (429 until midnight).
+
+The proposal's "globally" became the concurrency ceiling, which is per instance, plus the shared
+token budget. The budget is denominated in tokens rather than money, because a money ceiling would
+need a price table that goes stale.
+
+The budget fails closed without failing the request: while Redis is unreachable, each instance
+counts locally and keeps enforcing the ceiling, with no 5xx. Failed and cancelled model calls are
+charged an input estimate, so disconnecting mid-call does not escape it.
 
 **Effort.** Low.
 
@@ -825,7 +845,9 @@ most naturally done at a real approval surface.
 
 **E-4 · OTEL enrichment.** Span attributes for tool invocations and saga state transitions, and
 metrics for pending-approval age (REL-3), tool-routing distribution, and per-request token cost
-(SEC-3). Tracing exists; these are the domain-specific signals it lacks.
+(SEC-3). Tracing exists; these are the domain-specific signals it lacks. Since #155, AgentHost has
+an aggregate `nexusops.chat.tokens` counter and a `nexusops.chat.tokens.today` gauge. These give
+spend totals, not the per-request breakdown proposed here.
 
 **E-5 · Multi-tenancy preparation.** `TenantId` on saga state with an EF global query filter, tenant
 in the Redis key, and — most importantly — the tenant predicate enforced in the *tool handlers*,
@@ -886,3 +908,10 @@ discipline. It will need the same re-reading next time.
 move from `open` to `fixed-in-#150`, as #89 did for SEC-4. Their bodies still describe the defect at
 `87ab634`. Only the statuses, the tense of SEC-5's title, the fix notes, and the cross-references in
 SEC-4's note and REL-6 changed.
+
+**Follow-up (2026-12-08).** Feature 018 merged as #155, so [SEC-3](#sec-3) moves from `open` to
+`fixed-in-#155`, as #153 did for SEC-5 and REL-9. Its body still describes the defect at `424edfc`.
+Only the status, the tense of the title, a note on how the fix landed relative to the proposal, and
+E-4's metrics remark changed. Two findings from #155's live verification are not registered here:
+chat latency while Redis is stalled, and a spurious `tally_degraded` warning on cold start. Both are
+recorded in `specs/018-chat-cost-guardrails/summary.md`.
