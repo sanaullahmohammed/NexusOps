@@ -36,9 +36,13 @@ namespace NexusOps.IntegrationTests;
 /// </remarks>
 public sealed class WorkflowOrchestratorFixture : IAsyncLifetime
 {
+    // The two "-installer" resources are separate from their parents: AddViteApp and WithNpm each
+    // add one to run `npm install` in the app's folder. Removing only the parent leaves the
+    // installer running, which needs npm and rewrites a developer's package-lock.json.
     private static readonly string[] ResourcesToRemove =
     [
-        "agent-host", "server", "webfrontend", "notification-service", "redis"
+        "agent-host", "server", "webfrontend", "webfrontend-installer",
+        "notification-service", "notification-service-installer", "redis"
     ];
 
     private static readonly string[] ResourcesToWaitFor =

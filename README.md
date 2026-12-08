@@ -309,7 +309,9 @@ it runs on fork pull requests without secrets.
 
 `NexusOps.IntegrationTests` exercises both sagas end-to-end over a real, Docker-provisioned RabbitMQ
 and PostgreSQL via `Aspire.Hosting.Testing` — never through AgentHost's HTTP/LLM layer, so it needs no
-Azure AI credentials, but it does need Docker running locally:
+Azure AI credentials, but it does need Docker running locally and a trusted HTTPS development
+certificate (`dotnet dev-certs https --trust`; on Linux, also add `$HOME/.aspnet/dev-certs/trust` to
+`SSL_CERT_DIR`), since Aspire health-checks each service over https:
 
 ```bash
 dotnet test NexusOps.IntegrationTests/NexusOps.IntegrationTests.csproj

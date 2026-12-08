@@ -83,6 +83,20 @@ jobs:
       - name: Build
         run: dotnet build NexusOps.IntegrationTests/NexusOps.IntegrationTests.csproj --configuration Release --no-restore
 
+      # The AppHost's default launch profile is https, so Aspire health-checks every service at its
+      # https endpoint. A fresh runner has no trusted ASP.NET Core development certificate, so each
+      # check fails with UntrustedRoot, no service ever reports healthy, and the fixture times out
+      # after its 5-minute StartupTimeout. .NET on Linux trusts certificates through OpenSSL, which
+      # reads SSL_CERT_DIR: set it for this step and, via GITHUB_ENV, for the test step.
+      - name: Trust the HTTPS development certificate
+        run: |
+          export SSL_CERT_DIR="$HOME/.aspnet/dev-certs/trust:/usr/lib/ssl/certs"
+          echo "SSL_CERT_DIR=$SSL_CERT_DIR" >> "$GITHUB_ENV"
+          # Exit code 4 means partial trust: some trust stores (e.g. browser NSS databases) could
+          # not be updated. Only OpenSSL's matters here, and it is verified directly below.
+          dotnet dev-certs https --trust || [ $? -eq 4 ]
+          openssl verify -CApath "$HOME/.aspnet/dev-certs/trust" "$HOME"/.aspnet/dev-certs/trust/aspnetcore-localhost-*.pem
+
       - name: Test
         run: dotnet test NexusOps.IntegrationTests/NexusOps.IntegrationTests.csproj --configuration Release --no-build --logger "console;verbosity=minimal"
 
