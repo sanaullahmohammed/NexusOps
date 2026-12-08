@@ -50,7 +50,7 @@ are listed as `accepted` with the reasoning, not as defects. The distinction bet
 | [SEC-2](#sec-2) | high | open | Session identifiers are unauthenticated, unrevocable bearer tokens |
 | [SEC-3](#sec-3) | high | open | No rate limiting or prompt-size cap on a paid model endpoint |
 | [SEC-4](#sec-4) | low | **fixed-in-#88** | Tracked `appsettings.Development.json` had drifted from its documented placeholder shape |
-| [SEC-5](#sec-5) | medium | open | AzureAI configuration is never validated at startup; the lazy guards miss the placeholders |
+| [SEC-5](#sec-5) | medium | **fixed-in-#150** | AzureAI configuration was never validated at startup; the lazy guards missed the placeholders |
 | [REL-1](#rel-1) | medium | open | Retry coverage stops exactly at the network legs |
 | [REL-2](#rel-2) | medium | open | Session store has a lost-update race |
 | [REL-3](#rel-3) | medium | open | Approval sagas park in `AwaitingApproval` forever |
@@ -59,7 +59,7 @@ are listed as `accepted` with the reasoning, not as defects. The distinction bet
 | [REL-6](#rel-6) | medium | open | No signal on model-provider reachability |
 | [REL-7](#rel-7) | medium | open | The model provider is an unmitigated single point of failure for the chat surface |
 | [REL-8](#rel-8) | — | accepted | Approval and tool calls block an HTTP request on a saga round-trip |
-| [REL-9](#rel-9) | medium | open | `/approve`'s timeout response claimed an unconfirmed approval was recorded |
+| [REL-9](#rel-9) | medium | **fixed-in-#150** | `/approve`'s timeout response claimed an unconfirmed approval was recorded |
 | [QUA-1](#qua-1) | medium | open | Nothing tests the system prompt's behavioural constraints |
 | [QUA-2](#qua-2) | medium | open | Evaluation dataset is saturated |
 | [QUA-3](#qua-3) | low | open | Nine hardcoded timeouts, none configurable |
@@ -180,7 +180,7 @@ dotnet user-secrets set "AzureAI:DeploymentName" "<your-deployment>"
 > additionally has the unprefixed alias `AZURE_AI_FOUNDRY_API_KEY`. A working checkout that relied on
 > the tracked values must set the two user secrets above (or those environment variables), or
 > AgentHost will start and then fail on the first model call. That was the behaviour when this was
-> fixed; once [SEC-5](#sec-5)'s fix lands it fails at startup instead.
+> fixed; since [SEC-5](#sec-5)'s fix (#150) it fails at startup instead.
 
 **Why this is an improvement beyond closing the drift.** A fresh clone previously needed one secret
 and now needs three. That is the right direction: README §2 already documented all three, so the
@@ -192,10 +192,11 @@ moves from "works by accident on the author's machine, and fails confusingly for
 
 ---
 
-### SEC-5 **AzureAI configuration is never validated at startup, and the lazy guards miss the
-placeholders it ships.** · `medium` · `open`
+### SEC-5 **AzureAI configuration was never validated at startup, and the lazy guards missed the
+placeholders it ships.** · `medium` · `fixed-in-#150`
 
-*Fix: feature 013 (`specs/013-azureai-validation-approve-timeout/`), pending merge.*
+*Fixed in #150 (feature 013, `specs/013-azureai-validation-approve-timeout/`). The entry below
+describes the defect as it stood at `87ab634`.*
 
 There is no startup validation of `AzureAIOptions`. The only `ValidateOnStart` in AgentHost covers
 `ConversationSessionOptions` (`NexusOps.AgentHost/Program.cs:48-51`). The `AzureAI` guards live inside
@@ -242,7 +243,7 @@ key). Fixing the README alone would not have closed it.
 three settings, require `Endpoint` to be an absolute URI, and fail startup naming the offending key.
 A `Uri.TryCreate` inside the factory would improve the message but keep the deferral (the process
 would still start healthy and fail on the first chat), so it is not the fix. Correct the two entry
-points above in the same change. Feature 013 implements this.
+points above in the same change. Feature 013 implemented this in #150.
 
 **Effort.** Low.
 
@@ -421,9 +422,8 @@ Options that would actually surface:
 
 Whichever is chosen, it must not return a failing status from the readiness path. Cache the probe
 briefly so health polling does not amplify into provider calls. Configuration problems are a
-separate, startup-time matter, and startup validation does not currently fail fast on missing
-configuration (see [SEC-5](#sec-5)); that becomes true once feature 013 lands, and this entry covers
-only the running case.
+separate, startup-time matter: since #150, startup validation fails fast on missing or placeholder
+configuration (see [SEC-5](#sec-5)), so this entry covers only the running case.
 
 **Effort.** Low.
 
@@ -522,9 +522,10 @@ two recorded reasons, not only proposing 202-plus-webhook.
 ---
 
 ### REL-9
-**`/approve`'s timeout response claimed an unconfirmed approval was recorded.** · `medium` · `open`
+**`/approve`'s timeout response claimed an unconfirmed approval was recorded.** · `medium` · `fixed-in-#150`
 
-*Fix: feature 013 (`specs/013-azureai-validation-approve-timeout/`), pending merge.*
+*Fixed in #150 (feature 013, `specs/013-azureai-validation-approve-timeout/`). The entry below
+describes the defect as it stood at `87ab634`.*
 
 On a `RequestTimeoutException`, `ApprovalEndpoints.cs:27-34` returns a 504 whose detail says "The
 approval for reference {id} was recorded, but execution did not finish within the timeout". The
@@ -547,8 +548,8 @@ expires it. The timeout also cannot distinguish "never consumed" from "consumed,
 check the order, or retry. Retrying `/approve` is safe (006's Decision 4): if the first attempt did
 run, the retry answers `AlreadyDecided`, carrying the execution outcome only once execution has
 finished (`Completed`/`Failed`); while the saga is still `Executing` that outcome is null
-(`OrderActionSaga.AlreadyDecidedResult`, `OrderActionSaga.cs:227-247`). Feature 013 implements the
-wording change.
+(`OrderActionSaga.AlreadyDecidedResult`, `OrderActionSaga.cs:227-247`). Feature 013 made the
+wording change in #150.
 
 **Effort.** Trivial.
 
@@ -880,3 +881,8 @@ holds", "the only setting with…") where the code supported a bounded one, and 
 claims were checkable in minutes. This pass re-read each cited line before adopting or declining
 any claim, and it records that the register's own Notes section above promised exactly that
 discipline. It will need the same re-reading next time.
+
+**Follow-up (2026-12-08).** Feature 013 merged as #150, so [SEC-5](#sec-5) and [REL-9](#rel-9)
+move from `open` to `fixed-in-#150`, as #89 did for SEC-4. Their bodies still describe the defect at
+`87ab634`. Only the statuses, the tense of SEC-5's title, the fix notes, and the cross-references in
+SEC-4's note and REL-6 changed.
