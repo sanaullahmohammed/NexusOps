@@ -2,6 +2,7 @@ using System.Text.Json;
 using Microsoft.Agents.AI;
 using Microsoft.Extensions.AI;
 using NexusOps.AgentHost.Configuration;
+using NexusOps.AgentHost.Guardrails;
 using NexusOps.AgentHost.Services;
 
 namespace NexusOps.Tests.Sessions;
@@ -22,6 +23,9 @@ public sealed class FakeAgent(Func<IEnumerable<ChatMessage>, string> respond) : 
         var agent = new FakeAgent(_ => "ok") { ToolNamesToReport = toolNames };
         return agent;
     }
+
+    /// <summary>Token usage the response reports (feature 018 accounting); null reports none.</summary>
+    public UsageDetails? UsageToReport { get; init; }
 
     /// <summary>Tool names <see cref="RunCoreAsync"/> reports as invoked, via <see cref="InvokingTools"/>.</summary>
     private string[] ToolNamesToReport { get; init; } = [];
@@ -47,7 +51,7 @@ public sealed class FakeAgent(Func<IEnumerable<ChatMessage>, string> respond) : 
             reply.Contents.Add(new FunctionCallContent(callId: Guid.NewGuid().ToString(), name: toolName, arguments: null!));
         }
 
-        return Task.FromResult(new AgentResponse(reply));
+        return Task.FromResult(new AgentResponse(reply) { Usage = UsageToReport });
     }
 
     protected override IAsyncEnumerable<AgentResponseUpdate> RunCoreStreamingAsync(
@@ -126,4 +130,32 @@ public sealed class FakeConversationStore : IConversationStore
         _sessions.Remove(sessionId);
         return Task.CompletedTask;
     }
+}
+
+/// <summary>A daily token budget that never refuses and records nothing (feature 018).</summary>
+public sealed class NoOpDailyTokenBudget : IDailyTokenBudget
+{
+    public static readonly NoOpDailyTokenBudget Instance = new();
+
+    public bool IsExhausted() => false;
+    public Task RefreshIfStaleAsync() => Task.CompletedTask;
+    public Task RecordAsync(long tokens) => Task.CompletedTask;
+    public long TotalToday => 0;
+    public int SecondsUntilReset() => 1;
+}
+
+/// <summary>A daily token budget that records every charge, for feature 018's accounting tests.</summary>
+public sealed class RecordingDailyTokenBudget : IDailyTokenBudget
+{
+    public List<long> Charges { get; } = [];
+
+    public bool IsExhausted() => false;
+    public Task RefreshIfStaleAsync() => Task.CompletedTask;
+    public Task RecordAsync(long tokens)
+    {
+        Charges.Add(tokens);
+        return Task.CompletedTask;
+    }
+    public long TotalToday => Charges.Sum();
+    public int SecondsUntilReset() => 1;
 }

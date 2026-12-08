@@ -16,7 +16,8 @@ public class AgentServiceTests
         new(agent ?? FakeAgent.Echoing(),
             store,
             Options.Create(new ConversationSessionOptions()),
-            NullLogger<AgentService>.Instance);
+            NullLogger<AgentService>.Instance,
+            NoOpDailyTokenBudget.Instance);
 
     private static ConversationTurn Turn(string content, string role = "user") =>
         new(role, content, DateTimeOffset.UtcNow);

@@ -222,6 +222,27 @@ curl -X POST http://localhost:<port>/api/chat \
   -d '{"prompt": "What is the status of the second one?", "sessionId": "<guid>"}'
 ```
 
+### Chat cost guardrails
+
+Every `POST /api/chat` is a billed model call, so AgentHost limits how much a caller can spend. All settings are optional and live under `ChatGuardrails`. Env-var forms are `ChatGuardrails__<Key>` and `ChatGuardrails__TrustedProxies__0`, `__1`, and so on.
+
+| Setting | Default | Scope | When exceeded |
+|---|---|---|---|
+| `MaxPromptLength` | `4000` characters | per request | `400` ValidationProblem on `prompt`, before any session or model work |
+| `PerCallerPermitLimit` / `PerCallerWindowSeconds` | `10` per `60` s | per caller, per instance | `429` "Too many chat requests.", `Retry-After` = time until the window frees |
+| `MaxConcurrentRequests` | `10` | per instance | `429` "The agent is busy.", `Retry-After: 1` |
+| `DailyTokenLimit` | `1000000` tokens | shared by all instances via Redis, resets 00:00 UTC | `429` "Daily model budget exhausted.", `Retry-After` = seconds until 00:00 UTC |
+| `TrustedProxies` | empty | — | proxy addresses or CIDR networks allowed to set the caller via `X-Forwarded-For` |
+
+Notes:
+
+- **Caller identity.** A caller is identified by its connection address. Behind a reverse proxy, list the proxy in `TrustedProxies`, or every request shares one allowance. With the list empty, `X-Forwarded-For` is ignored from every sender, including loopback.
+- **Validation.** Settings are validated at startup. A value of zero or less, or a malformed proxy entry, stops AgentHost and names every offending key.
+- **Daily tally.** The tally is kept in Redis as `nexusops:chat-tokens:<yyyy-MM-dd>`, a hash with one field per AgentHost process. Each field holds that process's cumulative count, so retried writes never count twice. Each call is charged the tokens the provider reports, or an estimate when it reports none. A failed or cancelled call is charged an estimate of its input, so disconnecting mid-call does not escape the budget.
+- **Redis outages.** While Redis is unreachable, each instance keeps counting locally and still enforces the limit; nothing returns 5xx. The local count is added to Redis when it is reachable again.
+- **Scope.** `/health`, `/alive` and the approval endpoints are not limited.
+- **Observability.** Rejections are logged as `chat_guardrail.rejected` with the guardrail and a hashed caller token (never the prompt or the address), and counted by the `nexusops.chat.guardrail.rejections` metric (tag `guardrail`). `nexusops.chat.tokens` and the `nexusops.chat.tokens.today` gauge show spend on the Aspire dashboard.
+
 ---
 
 ## Key Design Decisions
@@ -302,8 +323,9 @@ cd notification-service && npm run typecheck
 `NexusOps.Tests` covers anomaly classification and severity, order seed integrity, session
 resolution across store outages, turn trimming, startup configuration validation, cancellation
 propagation through the tool handlers, both sagas' full lifecycle (approve/reject/execute/compensate,
-concurrent-decision safety), and `NexusOps.Evaluation`'s dataset validation and tool-invocation
-extraction. It is unit-level by design — a fake `IDistributedCache`, a pinned `TimeProvider`, and
+concurrent-decision safety), `NexusOps.Evaluation`'s dataset validation and tool-invocation
+extraction, and the chat cost guardrails (prompt cap, per-caller and concurrency limits, the shared
+daily token budget across Redis outages and midnight, settings validation, metrics and logs). It is unit-level by design — a fake `IDistributedCache`, a pinned `TimeProvider`, and
 MassTransit's in-memory test harness, with no Redis, RabbitMQ, Postgres, or Azure AI dependency — so
 it runs on fork pull requests without secrets.
 
@@ -379,6 +401,7 @@ For the credential-free checks that run in CI today, see [Testing](#testing).
 - [x] Evaluation dataset + runner (`NexusOps.Evaluation`, credential-free `--validate-only` runs in CI)
 - [x] Workflow Orchestrator (MassTransit sagas, PostgreSQL state)
 - [x] Notification Service (Node.js/TypeScript)
+- [x] Chat cost guardrails (prompt-size cap, per-caller rate limit, concurrency ceiling, shared daily token budget)
 - [x] Integration test suite (`NexusOps.IntegrationTests`, Aspire.Hosting.Testing over real Docker-provisioned RabbitMQ/PostgreSQL, gated to `push` to `master`)
 
 **Planned:**

@@ -18,7 +18,8 @@ public class AgentServiceToolsInvokedTests
         new(agent,
             new FakeConversationStore(),
             Options.Create(new ConversationSessionOptions()),
-            NullLogger<AgentService>.Instance);
+            NullLogger<AgentService>.Instance,
+            NoOpDailyTokenBudget.Instance);
 
     [Fact]
     public async Task WhenTheAgentInvokesATool_ItsNameIsReturned()

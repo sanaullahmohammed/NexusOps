@@ -1,3 +1,5 @@
+using Microsoft.Extensions.Options;
+using NexusOps.AgentHost.Guardrails;
 using NexusOps.AgentHost.Services;
 
 namespace NexusOps.AgentHost.Endpoints;
@@ -6,9 +8,10 @@ public static class ChatEndpoints
 {
     public static IEndpointRouteBuilder MapChatEndpoints(this IEndpointRouteBuilder app)
     {
-        var group = app.MapGroup("/api/chat").WithTags("Chat");
+        // 018: every cost guardrail applies to this group only (FR-013).
+        var group = app.MapGroup("/api/chat").WithTags("Chat").WithChatGuardrails();
 
-        group.MapPost("/", async (ChatRequest request, IAgentService agentService, CancellationToken ct) =>
+        group.MapPost("/", async (ChatRequest request, IAgentService agentService, IOptions<ChatGuardrailOptions> guardrails, HttpContext httpContext, CancellationToken ct) =>
         {
             // Reject before minting a session or invoking the model: a malformed request should cost
             // nothing and leave nothing behind in the conversation store.
@@ -17,6 +20,18 @@ public static class ChatEndpoints
                 return Results.ValidationProblem(new Dictionary<string, string[]>
                 {
                     ["prompt"] = ["A prompt is required and must not be empty or whitespace."]
+                });
+            }
+
+            // 018 FR-001: the same rule for an oversized prompt, the unit of a cost-amplification
+            // attack. Checked after the empty check so whitespace keeps its own message.
+            var maxPromptLength = guardrails.Value.MaxPromptLength;
+            if (request.Prompt.Length > maxPromptLength)
+            {
+                ChatGuardrailLog.Refuse(httpContext, ChatGuardrailMetrics.Guardrails.PromptLength);
+                return Results.ValidationProblem(new Dictionary<string, string[]>
+                {
+                    ["prompt"] = [$"The prompt must be at most {maxPromptLength} characters long."]
                 });
             }
 
@@ -43,9 +58,10 @@ public static class ChatEndpoints
         })
         .WithName("Chat")
         .WithSummary("Send a prompt to the agent")
-        .WithDescription("Sends a natural language prompt to the Azure AI Foundry agent and returns the model's response. Optionally supply a sessionId to continue a prior conversation — the agent will receive full conversation history. If sessionId is omitted, null, or empty, a new session is minted and returned. An expired or unknown sessionId also mints a new one; if the conversation store is unreachable the supplied sessionId is preserved and the turn is processed without history. Sessions expire after 30 minutes of inactivity.")
+        .WithDescription("Sends a natural language prompt to the Azure AI Foundry agent and returns the model's response. Optionally supply a sessionId to continue a prior conversation — the agent will receive full conversation history. If sessionId is omitted, null, or empty, a new session is minted and returned. An expired or unknown sessionId also mints a new one; if the conversation store is unreachable the supplied sessionId is preserved and the turn is processed without history. Sessions expire after 30 minutes of inactivity. Cost guardrails (configured under ChatGuardrails): a prompt longer than MaxPromptLength characters is rejected with 400 before any session or model work; a caller over its per-window allowance, a request arriving while MaxConcurrentRequests are already being processed, and any request once the shared daily token budget is used up are refused with 429 and a Retry-After header.")
         .Produces<ChatResponse>(StatusCodes.Status200OK)
         .ProducesValidationProblem()
+        .ProducesProblem(StatusCodes.Status429TooManyRequests)
         .ProducesProblem(StatusCodes.Status500InternalServerError);
 
         return app;

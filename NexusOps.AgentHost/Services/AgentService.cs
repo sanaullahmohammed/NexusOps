@@ -3,6 +3,7 @@ using Microsoft.Agents.AI;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Options;
 using NexusOps.AgentHost.Configuration;
+using NexusOps.AgentHost.Guardrails;
 
 namespace NexusOps.AgentHost.Services;
 
@@ -12,13 +13,15 @@ public sealed class AgentService : IAgentService
     private readonly IConversationStore _store;
     private readonly IOptions<ConversationSessionOptions> _sessionOptions;
     private readonly ILogger<AgentService> _logger;
+    private readonly IDailyTokenBudget _tokenBudget;
 
-    public AgentService(AIAgent agent, IConversationStore store, IOptions<ConversationSessionOptions> sessionOptions, ILogger<AgentService> logger)
+    public AgentService(AIAgent agent, IConversationStore store, IOptions<ConversationSessionOptions> sessionOptions, ILogger<AgentService> logger, IDailyTokenBudget tokenBudget)
     {
         _agent = agent;
         _store = store;
         _sessionOptions = sessionOptions;
         _logger = logger;
+        _tokenBudget = tokenBudget;
     }
 
     public async Task<(string Response, string SessionId, IReadOnlyList<string> ToolsInvoked)> SendAsync(string prompt, string? sessionId, CancellationToken cancellationToken = default)
@@ -45,15 +48,26 @@ public sealed class AgentService : IAgentService
             var agentResponse = await _agent.RunAsync(messages, session: null, options: null, cancellationToken);
             responseText = agentResponse.ToString();
             toolsInvoked = ExtractToolsInvoked(agentResponse.Messages);
+            // 018 FR-006: charge the daily budget for a call that has now been paid for.
+            await _tokenBudget.RecordAsync(TokensCharged(agentResponse.Usage, messages, responseText));
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             // The caller hung up, or the host is shutting down. Neither is an agent failure, and
             // reporting it as one would inflate failure metrics and return a 500 to nobody.
+            // 018 (analyze U1): it is still charged, as a failure is. A provider call cut off
+            // mid-flight can be billed and reports no usage; leaving it uncharged would let a client
+            // spend tokens past the daily budget by disconnecting. Over-charging a call that never
+            // reached the provider is the safe direction for a budget that fails closed.
+            await _tokenBudget.RecordAsync(EstimateTokens(InputChars(messages)));
             throw;
         }
         catch (Exception ex)
         {
+            // 018 research D5: a failed provider call can still be billed and reports no usage, so
+            // it is charged an estimate of its input rather than nothing.
+            await _tokenBudget.RecordAsync(EstimateTokens(InputChars(messages)));
+
             // 002 FR-005: persist the user turn even when the agent fails; do not persist a failed
             // assistant turn. The session ID travels with the exception so the caller receives the
             // identifier that turn was written under — otherwise it is unreachable until its TTL.
@@ -69,6 +83,32 @@ public sealed class AgentService : IAgentService
 
         return (responseText, activeSessionId, toolsInvoked);
     }
+
+    /// <summary>
+    /// Tokens to charge for one model call (018 research D5): the provider's total when reported,
+    /// else input plus output, else a size estimate — never zero, so a response that omits usage
+    /// cannot slip past the daily budget.
+    /// </summary>
+    /// <remarks>
+    /// <c>FunctionInvokingChatClient</c> (inside <c>AsAIAgent</c>) sums usage across tool-calling
+    /// round trips into the final response; <c>UsageAccountingTests</c> pins that.
+    /// </remarks>
+    internal static long TokensCharged(UsageDetails? usage, IReadOnlyList<ChatMessage> sent, string responseText)
+    {
+        if (usage?.TotalTokenCount is > 0 and var total)
+        {
+            return total;
+        }
+
+        var reported = (usage?.InputTokenCount ?? 0) + (usage?.OutputTokenCount ?? 0);
+        return reported > 0 ? reported : EstimateTokens(InputChars(sent) + responseText.Length);
+    }
+
+    /// <summary>About four characters per token, rounded up, at least 1: over-counts typical text.</summary>
+    internal static long EstimateTokens(long characters) => Math.Max(1, (characters + 3) / 4);
+
+    private static long InputChars(IReadOnlyList<ChatMessage> messages) =>
+        messages.Sum(m => (long)(m.Text?.Length ?? 0));
 
     /// <summary>
     /// The Microsoft Agent Framework already records every tool call this turn made as
