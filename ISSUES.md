@@ -6,19 +6,22 @@ ranked rather than discovered later.
 **Audited against, by pass:** - **First pass:** `424edfc` (2026-09-04) · audit date 2026-09-09 -
 **Second pass** ([SEC-5](#sec-5), [REL-7](#rel-7), [REL-8](#rel-8), [QUA-7](#qua-7), added in #90):
 written against `afc1541` (#89), the master tip after #88's SEC-4 fix - **Third pass** (corrections
-to the second pass, plus [REL-9](#rel-9)): `87ab634` (2026-12-07)
+to the second pass, plus [REL-9](#rel-9)): `87ab634` (2026-12-07) - **Fourth pass**
+([REL-10](#rel-10), [QUA-8](#qua-8), from #155's live verification): `0735100` (2026-12-08)
 
 **Verification at first-pass audit time:** `dotnet build` clean · unit tests 174/174 · integration
 tests 4/4 · live evaluation 24/24 (100%) against the full Aspire stack on `gpt-5.4-nano`. Not
 re-run for the second or third pass; the third pass re-read the cited code at `87ab634` and built
-`NexusOps.WorkflowOrchestrator` after its comment-only edits.
+`NexusOps.WorkflowOrchestrator` after its comment-only edits. The fourth pass's two entries come from
+#155's live verification run (unit tests 249/249 at that merge), not from a re-audit.
 
 Each finding cites `file:line` against the tree of the pass that last revised it: `424edfc` unless
 the entry says otherwise, and `87ab634` for entries the third pass rewrote (SEC-4's note, SEC-5,
-REL-6 to REL-9, QUA-7, ACC-1). Entries not revised since the first pass were not re-verified in the
-third. Line numbers drift; the named symbols do not. SEC-5 in particular **cannot be reproduced at
-`424edfc`**, whose tracked `appsettings.Development.json` still held a real endpoint and deployment
-name; it is true only after #88.
+REL-6 to REL-9, QUA-7, ACC-1), and `0735100` for the fourth pass's two additions. Entries not
+revised since the first pass were not re-verified in the third. Line numbers drift; the named
+symbols do not. SEC-5 in particular **cannot be reproduced at `424edfc`**, whose tracked
+`appsettings.Development.json` still held a real endpoint and deployment name; it is true only
+after #88.
 
 ## How to read this
 
@@ -60,6 +63,7 @@ are listed as `accepted` with the reasoning, not as defects. The distinction bet
 | [REL-7](#rel-7) | medium | open | The model provider is an unmitigated single point of failure for the chat surface |
 | [REL-8](#rel-8) | — | accepted | Approval and tool calls block an HTTP request on a saga round-trip |
 | [REL-9](#rel-9) | medium | **fixed-in-#150** | `/approve`'s timeout response claimed an unconfirmed approval was recorded |
+| [REL-10](#rel-10) | low | open | A stalled Redis adds its client timeout to every chat, on the request path |
 | [QUA-1](#qua-1) | medium | open | Nothing tests the system prompt's behavioural constraints |
 | [QUA-2](#qua-2) | medium | open | Evaluation dataset is saturated |
 | [QUA-3](#qua-3) | low | open | Nine hardcoded timeouts, none configurable |
@@ -67,6 +71,7 @@ are listed as `accepted` with the reasoning, not as defects. The distinction bet
 | [QUA-5](#qua-5) | low | open | `notification-service` and `frontend` have no tests |
 | [QUA-6](#qua-6) | low | open | Tool results enter model context undelimited |
 | [QUA-7](#qua-7) | medium | open | The orchestration core is not domain-agnostic, against Constitution Principle V's MUST |
+| [QUA-8](#qua-8) | low | open | The first daily-tally write after startup can time out, logging a spurious degraded/recovered pair |
 | [ACC-1](#acc-1) | — | accepted | Domain services are in-memory |
 | [ACC-2](#acc-2) | — | accepted | `NexusOps.Server` and `frontend/` are scaffold |
 
@@ -575,6 +580,54 @@ wording change in #150.
 
 ---
 
+### REL-10
+**A stalled Redis adds its client timeout to every chat, on the request path.** · `low` · `open`
+
+*Added in the fourth pass (2026-12-08, against `0735100`), from #155's live verification
+(`specs/018-chat-cost-guardrails/summary.md`).*
+
+The session store's Redis calls have no time limit of their own:
+- The turns are persisted before the response is returned (`AgentService.cs:79`, and `:74` on the
+  failure path). This goes through `RedisConversationStore.AppendTurnsAsync`, a read followed by a
+  write (`RedisConversationStore.cs:39`, `:50`), with `CancellationToken.None`
+  (`AgentService.cs:185`).
+- For a supplied session ID, the history read (`AgentService.cs:144`, then
+  `RedisConversationStore.cs:17`) is awaited before the model call.
+
+Neither is bounded except by StackExchange.Redis's own timeout. The store does degrade correctly: it
+catches the failure and logs `session.degraded … timeout`. But it does so only after that timeout
+has elapsed.
+
+**Evidence.** In #155's drill, Redis was stalled with `docker pause`. New-session chats took 7–10 s,
+against 4.5 s with Redis up, and each logged one `session.degraded … timeout`. The timestamps put the
+wait after the model reply:
+- chat B's guardrail tally write, which runs right after the model call and is cut off at 250 ms,
+  logged at 17:30:39.1;
+- its session write's `session.degraded` followed at 17:30:45.0, about 5.9 s later.
+
+That is consistent with StackExchange.Redis's default 5 s timeout. Two cases were not measured: a
+continuing session, which would wait twice (on the read and on the write), and a *stopped* Redis
+that refuses connections rather than stalling.
+
+**Impact.** No request fails: this is the graceful degradation working as designed, only slowly. But
+for those extra seconds, every chat during a stall also holds its concurrency permit
+(`ChatGuardrailFilter.cs:32`, released after `:48`). Under load, the stall therefore surfaces as
+`429 "The agent is busy."` well below the provider's capacity. The daily-tally calls already bound
+their Redis round trips at 250 ms (`DailyTokenBudget.cs:30`, `:141`); the session store's calls do
+not. Severity is `low`: the cost is latency during a Redis stall only, with no failure or data loss.
+It should rise if stalls prove common in deployment.
+
+**Proposed fix.** Bound the session store's calls the way the tally's are: a short timeout around
+the history read and the append, treating expiry as `Unavailable` or as a degraded write. Persisting
+after the response would also take the write off the request path, but it changes when a stored turn
+becomes visible to the caller's next request, so it is a design decision rather than a fix. The
+bound should be configurable rather than another hardcoded value ([QUA-3](#qua-3)). See also
+[REL-2](#rel-2), which covers the same store.
+
+**Effort.** Small.
+
+---
+
 ## Quality & observability
 
 ### QUA-1
@@ -790,6 +843,40 @@ longer leans on the "swappable sample pack" premise this entry shows does not cu
 
 ---
 
+### QUA-8
+**The first daily-tally write after startup can time out, logging a spurious degraded/recovered
+pair.** · `low` · `open`
+
+*Added in the fourth pass (2026-12-08, against `0735100`), from #155's live verification
+(`specs/018-chat-cost-guardrails/summary.md`).*
+
+`DailyTokenBudget` cuts every tally call off at 250 ms (`DailyTokenBudget.cs:30`, `:141`), including
+the first one after startup. In #155's drill, the first publish after boot came from the staleness
+refresh on the first chat request (`:95-100`). It exceeded that limit once, and the following was
+logged while Redis was healthy throughout:
+- `chat_guardrail.tally_degraded` at `Warning` (`ChatGuardrailLog.cs:17`), "counting locally from 0
+  tokens", at 17:30:17.8;
+- then `chat_guardrail.tally_recovered … added 0` at 17:30:29.9, on the next refresh about 12 s
+  later.
+
+The cause was not isolated. The first round trip of the tally script is the likely suspect. It was
+seen on one cold start; how often it recurs is unknown.
+
+**Impact.** No functional effect: nothing had been charged yet, and any usage counted during the
+window is carried by the next write. The cost is a `Warning` on cold start that operators learn to
+ignore, which blunts the same warning when Redis really is down.
+
+**Proposed fix.** Pick one of these, each with a trade-off:
+- Warm the connection and the script at startup, for example by publishing 0 from a hosted service.
+- Give the first call a longer limit. This stalls the first request when Redis really is down at
+  boot.
+- Log a degraded transition that happens before the first successful write at `Information`. This
+  quiets a genuine boot-time outage too.
+
+**Effort.** Small.
+
+---
+
 ## Accepted — known, deliberate, not defects
 
 ### ACC-1
@@ -915,3 +1002,9 @@ Only the status, the tense of the title, a note on how the fix landed relative t
 E-4's metrics remark changed. Two findings from #155's live verification are not registered here:
 chat latency while Redis is stalled, and a spurious `tally_degraded` warning on cold start. Both are
 recorded in `specs/018-chat-cost-guardrails/summary.md`.
+
+**Fourth pass (2026-12-08, against `0735100`).** This pass registers the two #155 live-verification
+findings that the SEC-3 follow-up note above left out: [REL-10](#rel-10) (a stalled Redis delays
+every chat by the session store's client timeout) and [QUA-8](#qua-8) (a spurious degraded and
+recovered pair on cold start). Both are `low`. Their evidence is #155's drill record, re-checked
+against the code at `0735100` but not re-measured. Nothing else in the register was re-verified.
