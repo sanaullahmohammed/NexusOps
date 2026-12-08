@@ -2,7 +2,7 @@
 
 <!-- SPECKIT START -->
 
-**Active Feature Plan**: [specs/013-azureai-validation-approve-timeout/plan.md](specs/013-azureai-validation-approve-timeout/plan.md)
+**Active Feature Plan**: [specs/018-chat-cost-guardrails/plan.md](specs/018-chat-cost-guardrails/plan.md)
 
 ## Project Overview
 
@@ -62,6 +62,27 @@ specs/                     # Feature specifications, plans, and task lists
 ## Current Build State
 
 **Implemented:**
+- **Chat cost guardrails** (feature 018, `specs/018-chat-cost-guardrails/`, ISSUES.md SEC-3): `POST /api/chat` gets four limits, all scoped to the chat route group (`WithChatGuardrails()`), so `/health`, `/alive` and the approval endpoints stay unlimited:
+  - a prompt-length cap: 400 on `prompt`, checked after the blank check and before any session or model work;
+  - a per-caller fixed-window rate limit (`chat-per-caller` policy, per instance);
+  - a no-queue concurrency ceiling (per instance);
+  - a daily model-token budget shared across instances, which resets at 00:00 UTC. The tally is a Redis hash, `nexusops:chat-tokens:{yyyy-MM-dd}` (UTC), with one field per AgentHost process holding its cumulative tokens. It is written by a Lua max-set, so writes are idempotent.
+
+  Each throttle refuses with 429 ProblemDetails plus `Retry-After`. Settings live under `ChatGuardrails` (`Guardrails/ChatGuardrailOptions.cs`) and are validated at startup with every bad key named.
+
+  The admission check reads only an in-memory view of the tally. Every Redis call is cut off after 250ms, so a Redis outage never stalls or 5xxs a chat: the instance counts locally, keeps enforcing the limit, and carries the backlog to Redis on the next write. That write comes from a new charge, or from the 10 s staleness refresh, which is the only write left once the local count has exhausted the budget. `chat_guardrail.tally_degraded` and `tally_recovered` are each logged once per transition.
+
+  Each model call is charged `AgentResponse.Usage`. The framework sums usage across tool-calling round trips, which a test pins against the real `ChatClientAgent`. When usage is missing, a ~4-chars-per-token estimate is charged instead; a failed or cancelled call is charged an input estimate, so a client can't escape the budget by disconnecting mid-call (analyze finding U1).
+
+  Observability: the `NexusOps.AgentHost.ChatGuardrails` meter (`nexusops.chat.guardrail.rejections` tagged `guardrail`, `nexusops.chat.tokens`, the `nexusops.chat.tokens.today` gauge) and `chat_guardrail.rejected` logs carrying a SHA-256 caller token, never the prompt or the address.
+
+  Live verification (T032, `summary.md`) changed the design. Under a `docker pause`d Redis, the planned `INCRBY`-delta tally over-counted 2.6×. A write abandoned at the 250ms cut-off is not cancelled: StackExchange.Redis has already written it to the socket, so it lands on resume, on top of the re-sent backlog. Hence the idempotent cumulative writes. The rerun drill ended exact (24716 = 4959 + 19757 backlog).
+
+  Two more non-obvious findings, both recorded in research.md:
+  - **Forwarded headers trust everyone when both trust lists are empty.** With `KnownProxies` and `KnownIPNetworks` both empty, `ForwardedHeadersMiddleware` trusts every sender. An empty `TrustedProxies` therefore sets `ForwardedHeaders = None`, not just cleared lists. A test written before the code caught it.
+  - **Captured log state is pooled.** The extended logging generator, from `Microsoft.Extensions.Telemetry.Abstractions` via the resilience package, passes a pooled state object, so a test logger must copy the state pairs during the log call.
+
+  `dotnet test NexusOps.deployable.slnf`: 249/249 (49 new, hermetic).
 - **Azure AI startup validation + honest `/approve` 504** (feature 013, `specs/013-azureai-validation-approve-timeout/`, issues #109/#111/#123, setup halves of #115/#117): `AzureAIOptionsValidator` + `ValidateOnStart()` make AgentHost refuse to start, naming every bad `AzureAI:*` key (missing, `<…>` placeholder, or non-http(s) Endpoint; `AZURE_AI_FOUNDRY_API_KEY` fallback kept); the factory's duplicate guards are gone. Side effect: under `dotnet run --project NexusOps.AppHost` without Azure AI settings, `agent-host` now fails at startup instead of running Healthy and 500-ing every chat. `/approve`'s 504 no longer claims the approval "was recorded" — it says unconfirmed, safe to retry (if the first approval was applied, a retry answers `AlreadyDecided`, carrying an outcome only once execution has finished; if it expired unread, a retry applies the decision normally). All setup surfaces now prescribe all three settings. `dotnet test NexusOps.deployable.slnf`: 200/200 (26 new, hermetic, credential-free).
 - **Constitution reconciliation** (feature 010, `specs/010-constitution-reconciliation/`, ROADMAP.md Prompt 8): resolved the three tensions feature 009 flagged between `.specify/memory/constitution.md` and actual practice. Notification gating (Principle III) needed no code change — reading `OrderActionSaga.cs` confirmed `NotificationRequested` already publishes only after a human `Reject`/`Approve` decision, so this was a documentation correction to CLAUDE.md's previously-inaccurate "unconditionally on every terminal outcome" claim (also corrected at the two other places it echoed: this file's Architecture overview and feature 006's own log entry below, plus README.md's "Why this project" and Key Design Decisions sections). Branch naming (Development Workflow) was originally specified as a rework of the `conventional-branch` skill to emit `###-short-name`, revised before implementation once clarified that the skill implements the general Conventional Branch spec, reused across the maintainer's other projects, not authored for NexusOps — the skill is untouched, and the resolution instead documents that NexusOps branches are created via `/speckit-git-feature`. `webfrontend`'s health check (Principle VI) is the one real code change: `.WithHttpHealthCheck("/")` added to `NexusOps.AppHost/AppHost.cs`, live-verified via `Aspire.Hosting.Testing`'s `ResourceNotifications` stream (no Docker needed) to correctly report `Unhealthy` while the Vite dev server is booting and `Healthy` once it answers, across both initial startup and a stop/restart — see this file's "Flagged: Constitution Tensions" entry #3. `.specify/memory/constitution.md` needed no wording change. `dotnet test NexusOps.deployable.slnf`: 174/174 green, zero regression. A code-review pass caught real misses across two rounds: (1) the "notification on every terminal outcome" inaccuracy had three more echoes in README.md (a doc this feature's own scope hadn't originally included) that would have left README directly contradicting CLAUDE.md's corrected section, plus one lingering in CLAUDE.md's own Architecture overview and feature 006 log entry — all fixed; (2) ROADMAP.md/CLAUDE.md had marked Prompt 8 fully complete while T007's live health-check transition was still unverified — corrected to disclose the gap, then T007 itself was run (via the `Aspire.Hosting.Testing` method above, an equivalent to but not literally the browser-dashboard check `tasks.md` originally prescribed) and the record updated once real evidence existed. The `conventional-branch`/`conventional-commit` skills remain deliberately unmodified per FR-003, even though the review noted their listing `description` doesn't itself carry a NexusOps scope note — a follow-up decision, not silently applied here.
 - Aspire AppHost wires up AgentHost, Server, all three domain services, WorkflowOrchestrator, notification-service, Redis, RabbitMQ, and PostgreSQL with health checks and service discovery
@@ -82,7 +103,7 @@ specs/                     # Feature specifications, plans, and task lists
 - Agent instructions updated with canonical tool routing rules, multi-tool cross-service composition guidance, and (feature 006) an explicit constraint that a mutation tool's result must always be reported as pending approval, never as completed
 - **NexusOps.ServiceDefaults**: shared class library — `AddServiceDefaults()`, `ConfigureOpenTelemetry()`, `AddDefaultHealthChecks()`, `MapDefaultEndpoints()` in `namespace Microsoft.Extensions.Hosting`; referenced by all six service projects (AgentHost, Server, the three domain services, and WorkflowOrchestrator)
 - Frontend: React + Vite scaffold with Aspire proxy integration (dev proxy falls back to localhost when the AppHost is not the launcher)
-- **NexusOps.Tests**: xUnit suite covering anomaly classification and severity, order seed integrity, session resolution across store outages, turn trimming, startup config validation, tool cancellation, the investigation saga (feature 005), the action saga's full approve/reject/execute/compensate lifecycle plus concurrent-decision safety (feature 006), and (feature 007) `NexusOps.Evaluation`'s dataset validation, tool-invocation extraction, and live-runner reachability/scoring. Unit-level only — no Redis, Postgres, RabbitMQ, or Azure AI dependency (MassTransit's in-memory test harness, a fake `HttpMessageHandler`), so it runs on fork PRs; 200/200 passing, including (feature 013) Azure AI options validation, `ValidateOnStart` startup wiring, and the approval endpoints' 504 responses
+- **NexusOps.Tests**: xUnit suite covering anomaly classification and severity, order seed integrity, session resolution across store outages, turn trimming, startup config validation, tool cancellation, the investigation saga (feature 005), the action saga's full approve/reject/execute/compensate lifecycle plus concurrent-decision safety (feature 006), and (feature 007) `NexusOps.Evaluation`'s dataset validation, tool-invocation extraction, and live-runner reachability/scoring. Unit-level only — no Redis, Postgres, RabbitMQ, or Azure AI dependency (MassTransit's in-memory test harness, a fake `HttpMessageHandler`), so it runs on fork PRs; 249/249 passing, including (feature 013) Azure AI options validation, `ValidateOnStart` startup wiring, and the approval endpoints' 504 responses, and (feature 018) the chat cost guardrails end to end on a loopback host with a fake tally and a manual clock
 - Health endpoints: `/health` is mapped in **all** environments across every service and returns `{"status":"healthy"}` as JSON; `/alive` remains Development-only. AgentHost's `/health` reports only checks tagged `ready` — the Redis check is deliberately excluded, because the service is designed to keep serving when the store is unreachable, and failing readiness for it would remove the pod from rotation exactly when it can still answer
 
 **Planned (from roadmap):**
@@ -163,6 +184,15 @@ Session management is configured via `Session` section in appsettings (class: `C
 - `Session:SlidingExpirationMinutes` — inactivity window before Redis evicts the session (default: `30`)
 
 Both are validated at startup via `ValidateOnStart`; a value ≤ 0 for either key prevents the application from starting, naming the offending key.
+
+Chat cost guardrails are configured via the `ChatGuardrails` section (class: `ChatGuardrailOptions`, feature 018). Every key is optional and has a default:
+- `MaxPromptLength` — default `4000`
+- `PerCallerPermitLimit` and `PerCallerWindowSeconds` — default `10` per `60` s, per caller, per instance
+- `MaxConcurrentRequests` — default `10`, per instance
+- `DailyTokenLimit` — default `1000000`, shared through Redis, resets at 00:00 UTC
+- `TrustedProxies` — IPs or CIDRs allowed to set the caller through `X-Forwarded-For`. Empty by default, which means none, not even loopback.
+
+Every key is validated at startup (`ChatGuardrailOptionsValidator`, `ValidateOnStart`). A value ≤ 0 or a malformed proxy stops AgentHost, and every offending key is named. Env-var forms: `ChatGuardrails__<Key>`, `ChatGuardrails__TrustedProxies__0`.
 
 ## CI/CD
 

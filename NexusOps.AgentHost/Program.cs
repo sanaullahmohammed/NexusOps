@@ -7,6 +7,7 @@ using NexusOps.AgentHost.Tools;
 using NexusOps.Contracts.Messages;
 using Scalar.AspNetCore;
 using NexusOps.AgentHost.Configuration;
+using NexusOps.AgentHost.Guardrails;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -81,9 +82,18 @@ builder.Services.AddMassTransit(x =>
 builder.Services.AddToolHandlers(builder.Configuration);
 builder.Services.AddAgentServices(builder.Configuration);
 
+// Feature 018 (ISSUES.md SEC-3): prompt cap, per-caller allowance, concurrency ceiling and a shared
+// daily token budget in front of the billed chat endpoint. ServiceDefaults registers no custom
+// meters, so the guardrails' meter is added here.
+builder.Services.AddChatGuardrails(builder.Configuration);
+builder.Services.AddOpenTelemetry().WithMetrics(metrics => metrics.AddMeter(ChatGuardrailMetrics.MeterName));
+
 var app = builder.Build();
 
 app.UseExceptionHandler();
+// Before any endpoint: forwarded-address handling must rewrite the caller's address before the
+// per-caller rate limiter partitions on it.
+app.UseChatGuardrails();
 
 if (app.Environment.IsDevelopment())
 {
