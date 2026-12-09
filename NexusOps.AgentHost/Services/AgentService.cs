@@ -71,15 +71,19 @@ public sealed class AgentService : IAgentService
             // 002 FR-005: persist the user turn even when the agent fails; do not persist a failed
             // assistant turn. The session ID travels with the exception so the caller receives the
             // identifier that turn was written under — otherwise it is unreachable until its TTL.
-            await PersistAsync(activeSessionId, [userTurn], options);
-            throw new AgentInvocationException(activeSessionId, ex);
+            // 021 FR-013: whether the save was confirmed travels with the exception, so the endpoint
+            // never claims the prompt was recorded when the store did not say so.
+            var recorded = await PersistAsync(activeSessionId, [userTurn], options);
+            throw new AgentInvocationException(activeSessionId, ex, recorded);
         }
 
         var assistantTurn = new ConversationTurn("assistant", responseText, DateTimeOffset.UtcNow);
-        await PersistAsync(activeSessionId, [userTurn, assistantTurn], options);
-
-        var savedCount = Math.Min(history.Count + 2, options.MaxTurns);
-        _logger.LogDebug("session.history_saved {SessionIdPrefix} {TurnCount} {Timestamp}", SessionLogToken.For(activeSessionId), savedCount, DateTimeOffset.UtcNow);
+        // 021 FR-013: logged only when the store confirmed the save.
+        if (await PersistAsync(activeSessionId, [userTurn, assistantTurn], options))
+        {
+            var savedCount = Math.Min(history.Count + 2, options.MaxTurns);
+            _logger.LogDebug("session.history_saved {SessionIdPrefix} {TurnCount} {Timestamp}", SessionLogToken.For(activeSessionId), savedCount, DateTimeOffset.UtcNow);
+        }
 
         return (responseText, activeSessionId, toolsInvoked);
     }
@@ -179,9 +183,10 @@ public sealed class AgentService : IAgentService
     /// whose entire purpose is to survive the failure, and the swallowed cancellation surfaces as a
     /// <c>session.degraded</c> warning blaming Redis for something Redis did not do. On the success
     /// path it discards both turns after the model call has already been paid for. Persistence is
-    /// cheap, bounded, and worth completing after the caller has gone.
+    /// cheap, bounded, and worth completing after the caller has gone. "Bounded" means
+    /// <c>Session:StoreTimeoutMilliseconds</c>. Returns whether the store confirmed the save.
     /// </remarks>
-    private Task PersistAsync(string sessionId, IReadOnlyList<ConversationTurn> turns, ConversationSessionOptions options) =>
+    private Task<bool> PersistAsync(string sessionId, IReadOnlyList<ConversationTurn> turns, ConversationSessionOptions options) =>
         _store.AppendTurnsAsync(sessionId, turns, options, CancellationToken.None);
 
     private string MintSession(DateTimeOffset now)

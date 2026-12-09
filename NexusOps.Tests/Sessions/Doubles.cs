@@ -81,6 +81,15 @@ public sealed class FakeConversationStore : IConversationStore
     /// <summary>When true, every retrieval reports the store as unreachable.</summary>
     public bool IsUnavailable { get; set; }
 
+    /// <summary>
+    /// When false, every save is dropped and reported unconfirmed, as a save cut off by the store's
+    /// time bound is (021 FR-013). Retrieval is unaffected.
+    /// </summary>
+    public bool ConfirmSaves { get; set; } = true;
+
+    /// <summary>When true, <see cref="GetHistoryAsync"/> throws if its token is already cancelled.</summary>
+    public bool HonourCancellation { get; set; }
+
     /// <summary>Session IDs passed to <see cref="AppendTurnsAsync"/>, in order.</summary>
     public List<string> AppendedTo { get; } = [];
 
@@ -96,6 +105,9 @@ public sealed class FakeConversationStore : IConversationStore
     {
         GetCallCount++;
 
+        if (HonourCancellation)
+            cancellationToken.ThrowIfCancellationRequested();
+
         if (IsUnavailable)
             return Task.FromResult(HistoryResult.Unavailable());
 
@@ -104,12 +116,12 @@ public sealed class FakeConversationStore : IConversationStore
             : HistoryResult.Missing());
     }
 
-    public Task AppendTurnsAsync(string sessionId, IReadOnlyList<ConversationTurn> newTurns, ConversationSessionOptions options, CancellationToken cancellationToken = default)
+    public Task<bool> AppendTurnsAsync(string sessionId, IReadOnlyList<ConversationTurn> newTurns, ConversationSessionOptions options, CancellationToken cancellationToken = default)
     {
         AppendedTo.Add(sessionId);
 
-        if (IsUnavailable)
-            return Task.CompletedTask;   // degraded: the write is dropped, silently, by design
+        if (IsUnavailable || !ConfirmSaves)
+            return Task.FromResult(false);   // degraded: the write is dropped and reported unconfirmed
 
         if (!_sessions.TryGetValue(sessionId, out var turns))
         {
@@ -122,7 +134,7 @@ public sealed class FakeConversationStore : IConversationStore
         if (turns.Count > options.MaxTurns)
             turns.RemoveRange(0, turns.Count - options.MaxTurns);
 
-        return Task.CompletedTask;
+        return Task.FromResult(true);
     }
 
     public Task DeleteSessionAsync(string sessionId, CancellationToken cancellationToken = default)

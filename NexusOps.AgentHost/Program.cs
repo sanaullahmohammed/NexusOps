@@ -41,7 +41,10 @@ builder.Services.AddHttpClient("inventory-service", client =>
 builder.Services.AddHttpClient("product-service", client =>
     client.BaseAddress = new Uri("http://product-service"));
 
-builder.AddRedisDistributedCache("redis");
+// 021 D1: the plain Redis client, not the distributed-cache wrapper. The session store and the chat
+// guardrails' token tally share its one IConnectionMultiplexer, and its (untagged) health check is
+// the same one the distributed-cache package registered, so /health still excludes it.
+builder.AddRedisClient("redis");
 
 // 002 FR-008 / 003 FR-008: refuse to start on a non-positive MaxTurns or SlidingExpirationMinutes.
 // The previous guard covered MaxTurns only, so a zero SlidingExpirationMinutes started cleanly and
@@ -51,6 +54,7 @@ builder.Services.AddOptions<ConversationSessionOptions>()
     .ValidateDataAnnotations()
     .ValidateOnStart();
 
+builder.Services.AddSingleton<ISessionListStore, RedisSessionListStore>();
 builder.Services.AddSingleton<IConversationStore, RedisConversationStore>();
 
 // AgentHost's only saga-facing surface: OrderTools resolves a request client from IClientFactory

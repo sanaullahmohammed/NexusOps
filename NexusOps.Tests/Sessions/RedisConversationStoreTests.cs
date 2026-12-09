@@ -1,9 +1,11 @@
-using Microsoft.Extensions.Caching.Distributed;
-using Microsoft.Extensions.Caching.Memory;
+using System.Text.Json;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using NexusOps.AgentHost.Configuration;
 using NexusOps.AgentHost.Services;
+using NexusOps.Tests.AgentHost.ChatGuardrails;
+using StackExchange.Redis;
 
 namespace NexusOps.Tests.Sessions;
 
@@ -13,11 +15,22 @@ namespace NexusOps.Tests.Sessions;
 /// </summary>
 public class RedisConversationStoreTests
 {
-    private static RedisConversationStore CreateStore(IDistributedCache cache) =>
-        new(cache, NullLogger<RedisConversationStore>.Instance);
+    private static readonly IOptions<ConversationSessionOptions> StoreOptions =
+        Options.Create(new ConversationSessionOptions { StoreTimeoutMilliseconds = 30000 });
 
-    private static IDistributedCache CreateCache() =>
-        new MemoryDistributedCache(Options.Create(new MemoryDistributedCacheOptions()));
+    private static RedisConversationStore CreateStore(InMemorySessionListStore list) =>
+        new(list, StoreOptions, NullLogger<RedisConversationStore>.Instance);
+
+    private static InMemorySessionListStore CreateCache() => new();
+
+    private static InMemorySessionListStore Failing()
+    {
+        var list = new InMemorySessionListStore();
+        var boom = new InvalidOperationException("simulated store outage");
+        foreach (var op in Enum.GetValues<SessionListOp>())
+            list.FailOn(op, boom);
+        return list;
+    }
 
     private static ConversationSessionOptions Options_(int maxTurns = 20) =>
         new() { MaxTurns = maxTurns, SlidingExpirationMinutes = 30 };
@@ -121,7 +134,7 @@ public class RedisConversationStoreTests
     [Fact]
     public async Task GetHistory_WhenStoreThrows_DoesNotPropagate()
     {
-        var store = CreateStore(new ThrowingCache());
+        var store = CreateStore(Failing());
 
         var history = (await store.GetHistoryAsync("s1")).Turns;
 
@@ -131,7 +144,7 @@ public class RedisConversationStoreTests
     [Fact]
     public async Task AppendTurns_WhenStoreThrows_DoesNotPropagate()
     {
-        var store = CreateStore(new ThrowingCache());
+        var store = CreateStore(Failing());
 
         await store.AppendTurnsAsync("s1", [Turn("a")], Options_());
     }
@@ -162,7 +175,7 @@ public class RedisConversationStoreTests
     [Fact]
     public async Task GetHistory_WhenStoreThrows_ReportsUnavailableRatherThanMissing()
     {
-        var store = CreateStore(new ThrowingCache());
+        var store = CreateStore(Failing());
 
         var result = await store.GetHistoryAsync("s1");
 
@@ -173,29 +186,118 @@ public class RedisConversationStoreTests
     }
 
     [Fact]
-    public async Task GetHistory_ForAnEmptyButExistingSession_ReportsFoundNotMissing()
+    public async Task AppendingNothing_CreatesNoSession_AndReportsConfirmed()
     {
-        var store = CreateStore(CreateCache());
-        await store.AppendTurnsAsync("s1", [], Options_());
+        var list = CreateCache();
+        var store = CreateStore(list);
+
+        Assert.True(await store.AppendTurnsAsync("s1", [], Options_()));
+
+        Assert.Equal(0, list.CallCount(SessionListOp.Append));
+        Assert.Equal(HistoryOutcome.Missing, (await store.GetHistoryAsync("s1")).Outcome);
+    }
+
+    [Fact]
+    public async Task Keys_UseTheV2Prefix()
+    {
+        var list = CreateCache();
+        var store = CreateStore(list);
+
+        await store.AppendTurnsAsync("abc", [Turn("a")], Options_());
+
+        Assert.Equal(["nexusops:session:v2:abc"], list.Calls.Select(c => c.Key).Distinct());
+    }
+
+    [Fact]
+    public async Task EachMessage_IsOneWebJsonElement()
+    {
+        var list = CreateCache();
+        var store = CreateStore(list);
+        var turn = new ConversationTurn("user", "hello", new DateTimeOffset(2026, 12, 8, 18, 0, 0, TimeSpan.Zero));
+
+        await store.AppendTurnsAsync("abc", [turn], Options_());
+
+        var element = Assert.Single(list.ElementsOf("nexusops:session:v2:abc"));
+        using var doc = JsonDocument.Parse(element);
+        Assert.Equal(["role", "content", "timestamp"], doc.RootElement.EnumerateObject().Select(p => p.Name));
+        Assert.Equal("user", doc.RootElement.GetProperty("role").GetString());
+        Assert.Equal(turn, JsonSerializer.Deserialize<ConversationTurn>(element, new JsonSerializerOptions(JsonSerializerDefaults.Web)));
+    }
+
+    [Fact]
+    public async Task AFoundRead_RestartsTheWindow()
+    {
+        var list = CreateCache();
+        var store = CreateStore(list);
+        await store.AppendTurnsAsync("abc", [Turn("a")], Options_());
+
+        await store.GetHistoryAsync("abc");
+
+        Assert.Equal(1, list.CallCount(SessionListOp.Refresh));
+        Assert.Equal(TimeSpan.FromMinutes(30), list.TtlOf("nexusops:session:v2:abc"));
+    }
+
+    // ---- 021 FR-009: the degraded log tells the causes apart ----
+
+    public static TheoryData<string, string> FaultCategories => new()
+    {
+        { "timeout", "timeout" },
+        { "auth", "configuration" },
+        { "noauth", "configuration" },
+        { "wrongpass", "configuration" },
+        { "noperm", "configuration" },
+        { "down", "connection" },
+        { "other", "connection" },
+    };
+
+    private static Exception Fault(string kind) => kind switch
+    {
+        "timeout" => new RedisTimeoutException("t", CommandStatus.Sent),
+        "auth" => new RedisConnectionException(ConnectionFailureType.AuthenticationFailure, "auth"),
+        "noauth" => new RedisServerException("NOAUTH Authentication required."),
+        "wrongpass" => new RedisServerException("WRONGPASS invalid username-password pair"),
+        "noperm" => new RedisServerException("NOPERM this user has no permissions"),
+        "down" => new RedisConnectionException(ConnectionFailureType.UnableToConnect, "down"),
+        _ => new InvalidOperationException("x"),
+    };
+
+    [Theory]
+    [MemberData(nameof(FaultCategories))]
+    public async Task AFailedRead_IsClassified_AndLoggedOnce(string kind, string category)
+    {
+        var list = new InMemorySessionListStore();
+        var logs = new CapturingLoggerProvider();
+        var store = new RedisConversationStore(list, StoreOptions, new Logger<RedisConversationStore>(logs));
+        await store.AppendTurnsAsync("s1", [Turn("SECRET-CONTENT")], Options_());
+        list.FailOn(SessionListOp.Read, Fault(kind));
 
         var result = await store.GetHistoryAsync("s1");
 
-        Assert.Equal(HistoryOutcome.Found, result.Outcome);
-        Assert.Empty(result.Turns);
+        Assert.Equal(HistoryOutcome.Unavailable, result.Outcome);
+        AssertLogged(logs, "s1", category);
     }
 
-    /// <summary>An <see cref="IDistributedCache"/> that fails every operation, standing in for an outage.</summary>
-    private sealed class ThrowingCache : IDistributedCache
+    [Theory]
+    [MemberData(nameof(FaultCategories))]
+    public async Task AFailedSave_IsClassified_AndLoggedOnce(string kind, string category)
     {
-        private static InvalidOperationException Boom() => new("simulated store outage");
+        var list = new InMemorySessionListStore();
+        var logs = new CapturingLoggerProvider();
+        var store = new RedisConversationStore(list, StoreOptions, new Logger<RedisConversationStore>(logs));
+        list.FailOn(SessionListOp.Append, Fault(kind));
 
-        public byte[]? Get(string key) => throw Boom();
-        public Task<byte[]?> GetAsync(string key, CancellationToken token = default) => throw Boom();
-        public void Refresh(string key) => throw Boom();
-        public Task RefreshAsync(string key, CancellationToken token = default) => throw Boom();
-        public void Remove(string key) => throw Boom();
-        public Task RemoveAsync(string key, CancellationToken token = default) => throw Boom();
-        public void Set(string key, byte[] value, DistributedCacheEntryOptions options) => throw Boom();
-        public Task SetAsync(string key, byte[] value, DistributedCacheEntryOptions options, CancellationToken token = default) => throw Boom();
+        var confirmed = await store.AppendTurnsAsync("s1", [Turn("SECRET-CONTENT")], Options_());
+
+        Assert.False(confirmed);
+        AssertLogged(logs, "s1", category);
+    }
+
+    private static void AssertLogged(CapturingLoggerProvider logs, string id, string category)
+    {
+        var entry = Assert.Single(logs.Named("session.degraded"));
+        Assert.Equal(category, entry.State.First(p => p.Key == "ErrorCategory").Value);
+        Assert.Equal(SessionLogToken.For(id), entry.State.First(p => p.Key == "SessionIdPrefix").Value);
+        Assert.DoesNotContain("SECRET-CONTENT", entry.Message);
+        Assert.All(entry.State, p => Assert.DoesNotContain("SECRET-CONTENT", p.Value?.ToString() ?? ""));
     }
 }
