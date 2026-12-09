@@ -10,6 +10,16 @@ public interface IConversationStore
     /// an unreachable store must not cause one.
     /// </summary>
     Task<HistoryResult> GetHistoryAsync(string sessionId, CancellationToken cancellationToken = default);
-    Task AppendTurnsAsync(string sessionId, IReadOnlyList<ConversationTurn> newTurns, ConversationSessionOptions options, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Appends a turn's messages to a session. Never throws.
+    /// </summary>
+    /// <returns>
+    /// <see langword="true"/> when the store confirmed the save, or there was nothing to append;
+    /// <see langword="false"/> when the save failed or its time bound expired. The outcome is then
+    /// unknown: a save abandoned at the bound may still land later (021 FR-013, research D5).
+    /// </returns>
+    Task<bool> AppendTurnsAsync(string sessionId, IReadOnlyList<ConversationTurn> newTurns, ConversationSessionOptions options, CancellationToken cancellationToken = default);
+
     Task DeleteSessionAsync(string sessionId, CancellationToken cancellationToken = default);
 }

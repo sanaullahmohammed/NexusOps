@@ -1,26 +1,69 @@
+using System.Diagnostics;
 using System.Text.Json;
-using Microsoft.Extensions.Caching.Distributed;
+using Microsoft.Extensions.Options;
 using NexusOps.AgentHost.Configuration;
+using StackExchange.Redis;
 
 namespace NexusOps.AgentHost.Services;
 
-public sealed class RedisConversationStore(IDistributedCache cache, ILogger<RedisConversationStore> logger) : IConversationStore
+/// <summary>
+/// Conversation history over <see cref="ISessionListStore"/>: one Redis list per session, one JSON
+/// element per message (021 research D2, D4, D9). A save is a single atomic append.
+/// </summary>
+public sealed class RedisConversationStore(
+    ISessionListStore store,
+    IOptions<ConversationSessionOptions> options,
+    ILogger<RedisConversationStore> logger) : IConversationStore
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
-    private static string Key(string sessionId) => $"nexusops:session:{sessionId}";
+    private static string Key(string sessionId) => $"nexusops:session:v2:{sessionId}";
+
+    private TimeSpan Bound(ConversationSessionOptions o) => TimeSpan.FromMilliseconds(o.StoreTimeoutMilliseconds);
 
     public async Task<HistoryResult> GetHistoryAsync(string sessionId, CancellationToken cancellationToken = default)
     {
+        var key = Key(sessionId);
+        var bound = Bound(options.Value);
+        var window = TimeSpan.FromMinutes(options.Value.SlidingExpirationMinutes);
+        var clock = Stopwatch.StartNew();
         try
         {
-            var json = await cache.GetStringAsync(Key(sessionId), cancellationToken);
+            var elements = await BoundedStoreCall.RunAsync(store.ReadAsync(key), bound, cancellationToken);
 
             // Reached the store and it holds nothing: the session expired or never existed.
-            if (json is null)
+            if (elements.Count == 0)
                 return HistoryResult.Missing();
 
-            return HistoryResult.Found(JsonSerializer.Deserialize<List<ConversationTurn>>(json, JsonOptions) ?? []);
+            var turns = TryParse(elements);
+            if (turns is null)
+            {
+                // Unreadable data is treated as an expired session (FR-008): logged once, never
+                // refreshed (so it can age out), and removed best-effort. The DEL can race a save
+                // landing on the same key and drop it; that is accepted (research D3), because the
+                // alternative, leaving unreadable data to break every read, is worse.
+                LogDegraded(sessionId, new JsonException("Unreadable stored message."), historyLoadedBeforeFailure: true, turnCountLoaded: elements.Count);
+                await BestEffortAsync(() => store.DeleteAsync(key), bound - clock.Elapsed);
+                return HistoryResult.Missing();
+            }
+
+            // Best-effort: restarts the sliding window, as a read always has. It shares the read's
+            // bound, so a stalled EXPIRE never makes a healthy read cost two bounds.
+            await BestEffortAsync(() => store.RefreshAsync(key, window), bound - clock.Elapsed);
+
+            return HistoryResult.Found(turns);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            // The caller disconnected. That is not a store fault: neither log it nor report Unavailable (D8).
+            throw;
+        }
+        catch (RedisServerException ex) when (IsWrongType(ex))
+        {
+            // The key holds some other type: not ours, so unreadable, and treated as expired.
+            LogDegraded(sessionId, ex, historyLoadedBeforeFailure: false, turnCountLoaded: 0);
+            await BestEffortAsync(() => store.DeleteAsync(key), bound - clock.Elapsed);
+            return HistoryResult.Missing();
         }
         catch (Exception ex)
         {
@@ -31,30 +74,28 @@ public sealed class RedisConversationStore(IDistributedCache cache, ILogger<Redi
         }
     }
 
-    public async Task AppendTurnsAsync(string sessionId, IReadOnlyList<ConversationTurn> newTurns, ConversationSessionOptions options, CancellationToken cancellationToken = default)
+    public async Task<bool> AppendTurnsAsync(string sessionId, IReadOnlyList<ConversationTurn> newTurns, ConversationSessionOptions sessionOptions, CancellationToken cancellationToken = default)
     {
-        List<ConversationTurn>? loaded = null;
+        if (newTurns.Count == 0)
+            return true;
+
         try
         {
-            var json = await cache.GetStringAsync(Key(sessionId), cancellationToken);
-            loaded = json is null
-                ? []
-                : JsonSerializer.Deserialize<List<ConversationTurn>>(json, JsonOptions) ?? [];
-
-            loaded.AddRange(newTurns);
-
-            if (loaded.Count > options.MaxTurns)
-                loaded.RemoveRange(0, loaded.Count - options.MaxTurns);
-
-            var updated = JsonSerializer.Serialize(loaded, JsonOptions);
-            await cache.SetStringAsync(Key(sessionId), updated, new DistributedCacheEntryOptions
-            {
-                SlidingExpiration = TimeSpan.FromMinutes(options.SlidingExpirationMinutes)
-            }, cancellationToken);
+            var elements = newTurns.Select(t => JsonSerializer.Serialize(t, JsonOptions)).ToList();
+            await BoundedStoreCall.RunAsync(
+                store.AppendAsync(Key(sessionId), elements, sessionOptions.MaxTurns, TimeSpan.FromMinutes(sessionOptions.SlidingExpirationMinutes)),
+                Bound(sessionOptions),
+                cancellationToken);
+            return true;
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            return false;
         }
         catch (Exception ex)
         {
-            LogDegraded(sessionId, ex, historyLoadedBeforeFailure: loaded is not null, turnCountLoaded: loaded?.Count ?? 0);
+            LogDegraded(sessionId, ex, historyLoadedBeforeFailure: false, turnCountLoaded: 0);
+            return false;
         }
     }
 
@@ -62,7 +103,11 @@ public sealed class RedisConversationStore(IDistributedCache cache, ILogger<Redi
     {
         try
         {
-            await cache.RemoveAsync(Key(sessionId), cancellationToken);
+            await BoundedStoreCall.RunAsync(store.DeleteAsync(Key(sessionId)), Bound(options.Value), cancellationToken);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            // A cancelled caller is not a store fault (FR-009), and a delete is best-effort: nothing to report.
         }
         catch (Exception ex)
         {
@@ -70,20 +115,55 @@ public sealed class RedisConversationStore(IDistributedCache cache, ILogger<Redi
         }
     }
 
+    /// <summary>Runs a follow-up call within what is left of the read's bound; skipped when nothing is left, and any failure is ignored.</summary>
+    private static async Task BestEffortAsync(Func<Task> call, TimeSpan remaining)
+    {
+        if (remaining <= TimeSpan.Zero)
+            return;
+
+        try { await BoundedStoreCall.RunAsync(call(), remaining, CancellationToken.None); }
+        catch { /* best effort */ }
+    }
+
+    /// <summary>Every element as a message, or <see langword="null"/> when any one is unreadable.</summary>
+    private static List<ConversationTurn>? TryParse(IReadOnlyList<string> elements)
+    {
+        var turns = new List<ConversationTurn>(elements.Count);
+        foreach (var element in elements)
+        {
+            ConversationTurn? turn;
+            try { turn = JsonSerializer.Deserialize<ConversationTurn>(element, JsonOptions); }
+            catch (JsonException) { return null; }
+
+            if (turn is null || turn.Content is null || turn.Role is not ("user" or "assistant"))
+                return null;
+            turns.Add(turn);
+        }
+        return turns;
+    }
+
+    private static bool IsWrongType(RedisServerException ex) =>
+        ex.Message.StartsWith("WRONGTYPE", StringComparison.Ordinal);
+
+    /// <summary>
+    /// Maps a store fault to one of four categories (021 research D8). <c>configuration</c> now means
+    /// auth/ACL faults, the misconfiguration a Redis-direct store can actually hit.
+    /// </summary>
+    internal static string Classify(Exception ex) => ex switch
+    {
+        TimeoutException => "timeout",
+        JsonException => "serialisation",
+        RedisServerException r when IsWrongType(r) => "serialisation",
+        RedisConnectionException { FailureType: ConnectionFailureType.AuthenticationFailure } => "configuration",
+        RedisServerException r when r.Message.StartsWith("NOAUTH", StringComparison.Ordinal)
+            || r.Message.StartsWith("WRONGPASS", StringComparison.Ordinal)
+            || r.Message.StartsWith("NOPERM", StringComparison.Ordinal) => "configuration",
+        _ => "connection"
+    };
+
     private void LogDegraded(string sessionId, Exception ex, bool historyLoadedBeforeFailure, int turnCountLoaded)
     {
-        var errorCategory = ex switch
-        {
-            JsonException => "serialisation",
-            // A non-positive SlidingExpiration makes DistributedCacheEntryOptions throw on every
-            // write. That is a configuration fault, and reporting it as a connection failure sent
-            // operators looking for a Redis outage that was not happening. Startup validation now
-            // prevents it, but the category stays so the misdiagnosis cannot recur.
-            ArgumentOutOfRangeException => "configuration",
-            OperationCanceledException => "timeout",
-            _ when ex.GetType().Name.Contains("Timeout", StringComparison.OrdinalIgnoreCase) => "timeout",
-            _ => "connection"
-        };
+        var errorCategory = Classify(ex);
 
         logger.LogWarning(
             "session.degraded {SessionIdPrefix} {ErrorCategory} {HistoryLoadedBeforeFailure} {TurnCountLoaded} {Timestamp}",

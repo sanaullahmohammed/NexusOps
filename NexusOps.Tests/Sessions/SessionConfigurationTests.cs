@@ -59,6 +59,38 @@ public class SessionConfigurationTests
         Assert.Contains("Session:SlidingExpirationMinutes", string.Join(" ", ex.Failures));
     }
 
+    // ---- 021 FR-006: the store's time bound ----
+
+    [Fact]
+    public void TheStoreTimeout_DefaultsToOneSecond()
+    {
+        Assert.Equal(1000, Resolve().Value.StoreTimeoutMilliseconds);
+    }
+
+    [Theory]
+    [InlineData("0")]
+    [InlineData("-1")]
+    [InlineData("60001")]
+    [InlineData("abc")]
+    [InlineData("1.5")]
+    public void AnInvalidStoreTimeout_PreventsStartup_NamingTheSetting(string value)
+    {
+        var ex = Record.Exception(() => Resolve(("StoreTimeoutMilliseconds", value)).Value);
+
+        Assert.NotNull(ex);
+        var text = ex.Message + (ex is OptionsValidationException ove ? " " + string.Join(" ", ove.Failures) : "");
+        Assert.Contains("Session:StoreTimeoutMilliseconds", text);
+    }
+
+    [Theory]
+    [InlineData("1", 1)]
+    [InlineData("250", 250)]
+    [InlineData("60000", 60000)]
+    public void AValidStoreTimeout_IsAccepted(string value, int expected)
+    {
+        Assert.Equal(expected, Resolve(("StoreTimeoutMilliseconds", value)).Value.StoreTimeoutMilliseconds);
+    }
+
     [Fact]
     public void ValidValues_AreAccepted()
     {
@@ -66,17 +98,6 @@ public class SessionConfigurationTests
 
         Assert.Equal(4, options.MaxTurns);
         Assert.Equal(10, options.SlidingExpirationMinutes);
-    }
-
-    [Fact]
-    public void ANonPositiveSlidingExpiration_WouldHaveThrownOnEveryWrite()
-    {
-        // Demonstrates why FR-008 covers this key: the framework type rejects it outright.
-        Assert.Throws<ArgumentOutOfRangeException>(() =>
-            new Microsoft.Extensions.Caching.Distributed.DistributedCacheEntryOptions
-            {
-                SlidingExpiration = TimeSpan.FromMinutes(0)
-            });
     }
 
     [Fact]

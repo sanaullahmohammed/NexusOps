@@ -6,8 +6,8 @@ namespace NexusOps.AgentHost.Guardrails;
 /// The shared daily tally in Redis (feature 018 research D4). There is one hash per UTC day, with one
 /// field per AgentHost instance holding that instance's cumulative tokens. A Lua script raises the
 /// field only if the new value is higher, so writes are atomic and idempotent, and it returns the sum
-/// of all fields. The store uses the <see cref="IConnectionMultiplexer"/> that
-/// <c>AddRedisDistributedCache</c> already registers.
+/// of all fields. The store uses the <see cref="IConnectionMultiplexer"/> that <c>AddRedisClient</c>
+/// registers, shared with the session store (feature 021 research D1).
 /// </summary>
 public sealed class RedisTokenTallyStore(IConnectionMultiplexer redis) : ITokenTallyStore
 {

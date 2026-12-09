@@ -1,7 +1,10 @@
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using NexusOps.AgentHost.Configuration;
+using NexusOps.AgentHost.Guardrails;
 using NexusOps.AgentHost.Services;
+using NexusOps.Tests.AgentHost.ChatGuardrails;
 
 namespace NexusOps.Tests.Sessions;
 
@@ -253,5 +256,90 @@ public class AgentServiceTests
         Assert.Equal(2, turns.Count);
         Assert.Equal("user", turns[0].Role);
         Assert.Equal("assistant", turns[1].Role);
+    }
+
+    // ---- 021 FR-013: report only a confirmed save ----
+
+    private static AgentService Create(FakeConversationStore store, FakeAgent agent, ILogger<AgentService> logger, IDailyTokenBudget? budget = null) =>
+        new(agent, store, Options.Create(new ConversationSessionOptions()), logger, budget ?? NoOpDailyTokenBudget.Instance);
+
+    [Theory]
+    [InlineData(false, 0)]
+    [InlineData(true, 1)]
+    public async Task OnSuccess_HistorySavedIsLogged_OnlyWhenTheStoreConfirms(bool confirm, int expected)
+    {
+        var provider = new CapturingLoggerProvider();
+        var store = new FakeConversationStore { ConfirmSaves = confirm };
+
+        await Create(store, FakeAgent.Echoing(), new Logger<AgentService>(provider)).SendAsync("hello", null);
+
+        Assert.Equal(expected, provider.Named("session.history_saved").Count());
+    }
+
+    [Fact]
+    public async Task WhenTheAgentFails_AndTheSaveIsConfirmed_PromptRecordedIsTrue()
+    {
+        var store = new FakeConversationStore();
+
+        var ex = await Assert.ThrowsAsync<AgentInvocationException>(
+            () => Create(store, FakeAgent.Failing()).SendAsync("hello", null));
+
+        Assert.True(ex.PromptRecorded);
+    }
+
+    [Fact]
+    public async Task WhenTheAgentFails_AndTheSaveIsNotConfirmed_PromptRecordedIsFalse()
+    {
+        var provider = new CapturingLoggerProvider();
+        var store = new FakeConversationStore { ConfirmSaves = false };
+
+        var ex = await Assert.ThrowsAsync<AgentInvocationException>(
+            () => Create(store, FakeAgent.Failing(), new Logger<AgentService>(provider)).SendAsync("hello", CallerSessionId));
+
+        Assert.False(ex.PromptRecorded);
+        Assert.Empty(provider.Named("session.history_saved"));
+        Assert.NotNull(ex.SessionId);   // the id is still returned, whatever the save did
+    }
+
+    [Fact]
+    public async Task WhenTheAgentFails_AndTheSaveIsNotConfirmed_TheCallersSessionIdIsUnchanged()
+    {
+        var store = new FakeConversationStore { ConfirmSaves = false };
+        store.Seed(CallerSessionId, Turn("earlier"));
+
+        var ex = await Assert.ThrowsAsync<AgentInvocationException>(
+            () => Create(store, FakeAgent.Failing()).SendAsync("hello", CallerSessionId));
+
+        Assert.Equal(CallerSessionId, ex.SessionId);
+    }
+
+    [Fact]
+    public async Task WhenTheAgentFails_AndTheStoreIsUnavailable_PromptRecordedIsFalse()
+    {
+        var store = new FakeConversationStore { IsUnavailable = true };
+
+        var ex = await Assert.ThrowsAsync<AgentInvocationException>(
+            () => Create(store, FakeAgent.Failing()).SendAsync("hello", CallerSessionId));
+
+        Assert.False(ex.PromptRecorded);
+        Assert.Equal(CallerSessionId, ex.SessionId);
+    }
+
+    [Fact]
+    public async Task ACancelledHistoryRead_EndsTheTurn_ChargingAndSavingNothing()
+    {
+        var store = new FakeConversationStore { HonourCancellation = true };
+        store.Seed(CallerSessionId, Turn("earlier"));
+        var agent = FakeAgent.Echoing();
+        var budget = new RecordingDailyTokenBudget();
+        using var cts = new CancellationTokenSource();
+        await cts.CancelAsync();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(
+            () => Create(store, agent, NullLogger<AgentService>.Instance, budget).SendAsync("hello", CallerSessionId, cts.Token));
+
+        Assert.Equal(0, agent.CallCount);
+        Assert.Empty(budget.Charges);
+        Assert.Empty(store.AppendedTo);
     }
 }

@@ -222,6 +222,26 @@ curl -X POST http://localhost:<port>/api/chat \
   -d '{"prompt": "What is the status of the second one?", "sessionId": "<guid>"}'
 ```
 
+### Conversation sessions
+
+`POST /api/chat` keeps conversation history in Redis, keyed by `sessionId`. All settings are optional and live under `Session`. Env-var forms are `Session__<Key>`.
+
+| Setting | Default | Valid | Meaning |
+|---|---|---|---|
+| `MaxTurns` | `20` messages | ≥ 1 | most messages kept per session; the oldest are dropped first |
+| `SlidingExpirationMinutes` | `30` | ≥ 1 | inactivity window; a save, or a read whose data is all readable, restarts it |
+| `StoreTimeoutMilliseconds` | `1000` | 1–60000 | the most time any one session store call (read, save or delete) may take before it is abandoned |
+
+Notes:
+
+- **Overlapping turns.** Two turns on one session at the same time are both kept. Each save is one atomic append that also trims to `MaxTurns` and restarts the window, and one save's messages stay together and in order.
+- **A stalled store.** The bound applies per store call, and nothing is retried. A chat on an existing session waits on the store at most twice, once to read and once to save, so a stalled store adds at most two bounds to it. If the read is cut off, the turn runs statelessly and keeps its `sessionId`.
+- **Unconfirmed saves.** A save cut off by the bound may still land, because the Redis client cannot cancel a command once it has queued it. It is logged as `session.degraded` and reported unconfirmed, not lost.
+- **Sessions from before the upgrade.** History is now stored under a new key (`nexusops:session:v2:<id>`), so a session from an older version, or one whose stored data cannot be read, starts afresh under a new `sessionId`. Unreadable data is deleted on encounter; old keys expire on their own. During a rolling deploy, while old and new instances both serve, a session whose requests alternate between versions starts afresh at each switch.
+- **Tuning the bound.** A healthy local round trip is under a millisecond. The default leaves room for a store on another host and for the first call after a restart, so raise it for a distant store. Below a few hundred milliseconds, healthy calls risk being cut off. Values above about 5000 add little: during a stall, the Redis client's own 5 s command timeout fails the call first.
+- **Validation.** `StoreTimeoutMilliseconds` is validated at startup. A non-integer, or a value outside 1–60000, stops AgentHost and names `Session:StoreTimeoutMilliseconds`.
+- **When the agent fails.** The `500` keeps the `sessionId`. If the store could not confirm the prompt was saved, its `detail` reads: "The prompt could not be confirmed as recorded in the session below; it may be missing from the conversation's history. Continue with this sessionId." It does not advise resending, since the save may still land.
+
 ### Chat cost guardrails
 
 Every `POST /api/chat` is a billed model call, so AgentHost limits how much a caller can spend. All settings are optional and live under `ChatGuardrails`. Env-var forms are `ChatGuardrails__<Key>` and `ChatGuardrails__TrustedProxies__0`, `__1`, and so on.
@@ -325,7 +345,7 @@ resolution across store outages, turn trimming, startup configuration validation
 propagation through the tool handlers, both sagas' full lifecycle (approve/reject/execute/compensate,
 concurrent-decision safety), `NexusOps.Evaluation`'s dataset validation and tool-invocation
 extraction, and the chat cost guardrails (prompt cap, per-caller and concurrency limits, the shared
-daily token budget across Redis outages and midnight, settings validation, metrics and logs). It is unit-level by design — a fake `IDistributedCache`, a pinned `TimeProvider`, and
+daily token budget across Redis outages and midnight, settings validation, metrics and logs). It is unit-level by design — an in-memory session-list double behind `ISessionListStore`, a pinned `TimeProvider`, and
 MassTransit's in-memory test harness, with no Redis, RabbitMQ, Postgres, or Azure AI dependency — so
 it runs on fork pull requests without secrets.
 
@@ -395,7 +415,7 @@ For the credential-free checks that run in CI today, see [Testing](#testing).
 ## Roadmap
 
 **Implemented:**
-- [x] Redis-backed session management (multi-turn conversation continuity, 30-min TTL, 20-turn cap, graceful degradation)
+- [x] Redis-backed session management (multi-turn conversation continuity, 30-min TTL, 20-message cap, graceful degradation)
 - [x] CI/CD pipeline (build, CodeQL, dependency review, Dependabot)
 - [x] Unit test suite (`NexusOps.Tests`, runs in CI)
 - [x] Evaluation dataset + runner (`NexusOps.Evaluation`, credential-free `--validate-only` runs in CI)

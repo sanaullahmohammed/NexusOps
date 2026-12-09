@@ -42,16 +42,19 @@ public static class ChatEndpoints
             }
             catch (AgentInvocationException ex)
             {
-                // The user's turn was persisted under this session (002 FR-005). Return the
-                // identifier so the caller can retry into the same conversation rather than
-                // losing the turn to its TTL.
-                // Deliberately does not advise resending the prompt: it is already in the session's
-                // history, so resending would record it twice and the agent would see it twice.
-                // Continue the conversation with this sessionId instead.
+                // Return the identifier so the caller can continue the same conversation (002 FR-005).
+                // When the store confirmed the save, the prompt is in the history, so the detail
+                // advises against resending: it would be recorded twice. When the save was not
+                // confirmed (021 FR-013), the detail says nothing about resending: a save that timed
+                // out may still land, so resending could record the prompt twice, yet claiming it
+                // was recorded would be untrue.
                 return Results.Problem(
                     title: "The agent could not complete the request.",
-                    detail: "The prompt was recorded in the session below. Continue with this sessionId; "
-                          + "resending the same prompt would record it a second time.",
+                    detail: ex.PromptRecorded
+                        ? "The prompt was recorded in the session below. Continue with this sessionId; "
+                          + "resending the same prompt would record it a second time."
+                        : "The prompt could not be confirmed as recorded in the session below; "
+                          + "it may be missing from the conversation's history. Continue with this sessionId.",
                     statusCode: StatusCodes.Status500InternalServerError,
                     extensions: new Dictionary<string, object?> { ["sessionId"] = ex.SessionId });
             }
