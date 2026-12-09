@@ -11,6 +11,10 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- Keep at 11.1.0 or later while Microsoft.Extensions.Logging.Abstractions 11.x is in the
+         graph (Microsoft.Agents.AI 1.29 brings it in). Telemetry.Abstractions up to 11.0.1, which
+         this pulls in, reuses that package's analyzer-removal target name; AgentHost then runs two
+         [LoggerMessage] generators and fails with CS0757. 11.1.0 renames the target (#162). -->
     <PackageReference Include="Microsoft.Extensions.Http.Resilience" Version="11.1.0" />
     <PackageReference Include="Microsoft.Extensions.ServiceDiscovery" Version="10.11.1" />
     <PackageReference Include="OpenTelemetry.Exporter.OpenTelemetryProtocol" Version="1.21.0" />
