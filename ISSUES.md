@@ -55,7 +55,7 @@ are listed as `accepted` with the reasoning, not as defects. The distinction bet
 | [SEC-4](#sec-4) | low | **fixed-in-#88** | Tracked `appsettings.Development.json` had drifted from its documented placeholder shape |
 | [SEC-5](#sec-5) | medium | **fixed-in-#150** | AzureAI configuration was never validated at startup; the lazy guards missed the placeholders |
 | [REL-1](#rel-1) | medium | open | Retry coverage stops exactly at the network legs |
-| [REL-2](#rel-2) | medium | open | Session store has a lost-update race |
+| [REL-2](#rel-2) | medium | **fixed-in-#159** | The session store had a lost-update race |
 | [REL-3](#rel-3) | medium | open | Approval sagas park in `AwaitingApproval` forever |
 | [REL-4](#rel-4) | medium | open | Compensation failure is silent — no dead-letter, no alert |
 | [REL-5](#rel-5) | medium | open | No idempotency keys on mutation legs |
@@ -63,7 +63,7 @@ are listed as `accepted` with the reasoning, not as defects. The distinction bet
 | [REL-7](#rel-7) | medium | open | The model provider is an unmitigated single point of failure for the chat surface |
 | [REL-8](#rel-8) | — | accepted | Approval and tool calls block an HTTP request on a saga round-trip |
 | [REL-9](#rel-9) | medium | **fixed-in-#150** | `/approve`'s timeout response claimed an unconfirmed approval was recorded |
-| [REL-10](#rel-10) | low | open | A stalled Redis adds its client timeout to every chat, on the request path |
+| [REL-10](#rel-10) | low | **fixed-in-#159** | A stalled Redis added its client timeout to every chat, on the request path |
 | [QUA-1](#qua-1) | medium | open | Nothing tests the system prompt's behavioural constraints |
 | [QUA-2](#qua-2) | medium | open | Evaluation dataset is saturated |
 | [QUA-3](#qua-3) | low | open | Nine hardcoded timeouts, none configurable |
@@ -319,7 +319,10 @@ circuit breaker per downstream service.
 ---
 
 ### REL-2
-**Session store has a lost-update race.** · `medium` · `open`
+**The session store had a lost-update race.** · `medium` · `fixed-in-#159`
+
+*Fixed in #159 (feature 021, `specs/021-session-store-hardening/`). The entry below describes the
+defect as it stood at `424edfc`.*
 
 `RedisConversationStore.AppendTurnsAsync` reads the session JSON, deserialises, appends, trims, and
 writes back. There is no atomicity, no optimistic concurrency, and no CAS.
@@ -335,6 +338,17 @@ in the suite that would surface it (see QUA-5's neighbourhood).
 to refresh the sliding window. All atomic server-side, and it removes the read-modify-write entirely.
 The trade is that `IDistributedCache` does not expose list operations, so this needs
 `IConnectionMultiplexer` directly.
+
+Feature 021 implemented this in #159, as proposed. A save is now one Lua script on a list at
+`nexusops:session:v2:{id}`: `RPUSH`, `LTRIM` to `Session:MaxTurns` messages, then `EXPIRE`, so
+overlapping turns both land, each pair adjacent. It is a script rather than `MULTI`/`EXEC`, because in
+a transaction `EXPIRE` still ran after `RPUSH` failed with `WRONGTYPE`. `AddRedisClient` replaced
+`AddRedisDistributedCache`, giving the store `IConnectionMultiplexer` directly. A session in the old
+format reads as missing and starts afresh under a new `sessionId`.
+
+"Not observed" above stays as the record. 021's before drill reproduced the race live on `1171afb`
+(`messages=4 expected=6`, with no `session.degraded`), and the after drill lost nothing
+(`messages=6 expected=6`, both pairs intact).
 
 **Effort.** Low-medium.
 
@@ -581,7 +595,10 @@ wording change in #150.
 ---
 
 ### REL-10
-**A stalled Redis adds its client timeout to every chat, on the request path.** · `low` · `open`
+**A stalled Redis added its client timeout to every chat, on the request path.** · `low` · `fixed-in-#159`
+
+*Fixed in #159 (feature 021, `specs/021-session-store-hardening/`). The entry below describes the
+defect as it stood at `0735100`.*
 
 *Added in the fourth pass (2026-12-08, against `0735100`), from #155's live verification
 (`specs/018-chat-cost-guardrails/summary.md`).*
@@ -623,6 +640,17 @@ after the response would also take the write off the request path, but it change
 becomes visible to the caller's next request, so it is a design decision rather than a fix. The
 bound should be configurable rather than another hardcoded value ([QUA-3](#qua-3)). See also
 [REL-2](#rel-2), which covers the same store.
+
+Feature 021 implemented this in #159, together with [REL-2](#rel-2). Every session store call (read,
+save and delete) is awaited under `Session:StoreTimeoutMilliseconds`, default 1000 ms, valid 1–60000,
+per call, and is never retried. The bound is configurable, as proposed, and persisting after the
+response was not adopted. An abandoned call's task is still observed, so a late fault never surfaces
+as an unobserved task exception. An abandoned save usually still lands, once, so a timed-out save is
+reported unconfirmed rather than lost.
+In the live drill with Redis paused, a stalled chat took 12–16 s before and 3.6–3.8 s after (healthy
+baseline 3.1 s before, 1.7 s after), and four concurrent chats under a ceiling of 3 had a slowest of
+8.96 s before and 3.49 s after. The continuing-session case the entry left unmeasured is covered by
+the drill: the added 2 s is one bound for the read plus one for the save.
 
 **Effort.** Small.
 
@@ -1008,3 +1036,9 @@ findings that the SEC-3 follow-up note above left out: [REL-10](#rel-10) (a stal
 every chat by the session store's client timeout) and [QUA-8](#qua-8) (a spurious degraded and
 recovered pair on cold start). Both are `low`. Their evidence is #155's drill record, re-checked
 against the code at `0735100` but not re-measured. Nothing else in the register was re-verified.
+
+**Follow-up (2026-12-09).** Feature 021 merged as #159, so [REL-2](#rel-2) and [REL-10](#rel-10)
+move from `open` to `fixed-in-#159`, as #156 did for SEC-3. REL-2's body still describes the defect
+at `424edfc`, and REL-10's at `0735100`. Only the two statuses, the tense of both titles, the italic
+notes, and the fix notes at the end of each entry changed. REL-2's "Not observed" is left as written,
+and a second new paragraph in REL-2 records that 021's before drill reproduced the race live.
