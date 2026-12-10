@@ -24,6 +24,7 @@
          pattern); this project never references AppHost's own code. -->
     <ProjectReference Include="..\NexusOps.AppHost\NexusOps.AppHost.csproj" />
     <ProjectReference Include="..\NexusOps.Contracts\NexusOps.Contracts.csproj" />
+    <ProjectReference Include="..\NexusOps.Messaging\NexusOps.Messaging.csproj" />
   </ItemGroup>
 
   <ItemGroup>

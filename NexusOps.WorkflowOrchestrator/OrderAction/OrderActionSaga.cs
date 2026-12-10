@@ -1,7 +1,9 @@
 using MassTransit;
+using Microsoft.Extensions.Options;
 using NexusOps.Contracts.Dtos;
 using NexusOps.Contracts.Identity;
 using NexusOps.Contracts.Messages;
+using NexusOps.WorkflowOrchestrator.Messaging;
 
 namespace NexusOps.WorkflowOrchestrator.OrderAction;
 
@@ -12,6 +14,9 @@ namespace NexusOps.WorkflowOrchestrator.OrderAction;
 /// respectively, mirroring feature 005's saga/consumer split. Nothing is ever mutated except via
 /// the <c>AwaitingApproval</c> → (<c>Approve</c>) → <c>Executing</c> path; a <c>Reject</c> or a
 /// not-found validation are both dead ends that never publish <see cref="BeginOrderActionExecution"/>.
+/// Every reply goes through <see cref="BoundedReply"/> (feature 028, research D8), so a reply
+/// address the orchestrator may not use is dropped after <c>BusReplies:SendTimeoutSeconds</c>
+/// instead of pinning the endpoint, and the transition and outbox publishes still commit.
 /// </summary>
 public sealed class OrderActionSaga : MassTransitStateMachine<OrderActionSagaState>
 {
@@ -29,8 +34,14 @@ public sealed class OrderActionSaga : MassTransitStateMachine<OrderActionSagaSta
     public Event<RejectOrderAction> Reject { get; private set; } = null!;
     public Event<OrderActionExecutionCompleted> ExecutionCompleted { get; private set; } = null!;
 
-    public OrderActionSaga()
+    private readonly TimeSpan _replyTimeout;
+    private readonly ILogger<OrderActionSaga> _logger;
+
+    public OrderActionSaga(IOptions<BusRepliesOptions> replies, ILogger<OrderActionSaga> logger)
     {
+        _replyTimeout = TimeSpan.FromSeconds(replies.Value.SendTimeoutSeconds);
+        _logger = logger;
+
         InstanceState(x => x.CurrentState);
 
         // Neither request carries a correlation id of its own -- every request starts a brand-new
@@ -110,8 +121,8 @@ public sealed class OrderActionSaga : MassTransitStateMachine<OrderActionSagaSta
         // unconditionally "already decided" -- the decision, whatever it was, cannot be revisited
         // (spec.md FR-008/FR-009, SC-008).
         During(Executing, Completed, Rejected,
-            When(Approve).Respond(AlreadyDecidedResult),
-            When(Reject).Respond(AlreadyDecidedResult));
+            When(Approve).ThenAsync(context => ReplyAsync(context, AlreadyDecidedResult(context), AlreadyDecidedReference(context))),
+            When(Reject).ThenAsync(context => ReplyAsync(context, AlreadyDecidedResult(context), AlreadyDecidedReference(context))));
 
         // Failed is reached two different ways that must answer a later Approve/Reject differently:
         // (a) the order was never found at validation -- ExecutionOutcome is still null, nothing was
@@ -120,12 +131,12 @@ public sealed class OrderActionSaga : MassTransitStateMachine<OrderActionSagaSta
         //     that never happened); (b) execution itself failed after a real approval -- ExecutionOutcome
         //     is set, so this *was* decided (respond AlreadyDecided, same as every other terminal state).
         During(Failed,
-            When(Approve).Respond(context => context.Saga.ExecutionOutcome is null
+            When(Approve).ThenAsync(context => ReplyAsync(context, context.Saga.ExecutionOutcome is null
                 ? NotFoundResult(context.Message.ApprovalReference)
-                : AlreadyDecidedResult(context)),
-            When(Reject).Respond(context => context.Saga.ExecutionOutcome is null
+                : AlreadyDecidedResult(context), context.Message.ApprovalReference)),
+            When(Reject).ThenAsync(context => ReplyAsync(context, context.Saga.ExecutionOutcome is null
                 ? NotFoundResult(context.Message.ApprovalReference)
-                : AlreadyDecidedResult(context)));
+                : AlreadyDecidedResult(context), context.Message.ApprovalReference)));
     }
 
     private async Task HandleValidationCompletedAsync(BehaviorContext<OrderActionSagaState, ActionValidationCompleted> context)
@@ -161,8 +172,8 @@ public sealed class OrderActionSaga : MassTransitStateMachine<OrderActionSagaSta
         // (mirrors 005's research.md Decision 2).
         if (saga.RequestResponseAddress is not null)
         {
-            var endpoint = await context.GetSendEndpoint(saga.RequestResponseAddress);
-            await endpoint.Send(result, sendContext => sendContext.RequestId = saga.RequestRequestId);
+            await BoundedReply.SendAsync(
+                context, saga.RequestResponseAddress, result, saga.RequestRequestId, _replyTimeout, _logger, saga.CorrelationId);
             saga.RequestResponseAddress = null;
         }
 
@@ -201,18 +212,18 @@ public sealed class OrderActionSaga : MassTransitStateMachine<OrderActionSagaSta
 
         if (saga.RequestedByIssuer is null || saga.RequestedBySubject is null)
         {
-            await context.RespondAsync(new OrderActionDecisionResult(
+            await ReplyAsync(context, new OrderActionDecisionResult(
                 saga.CorrelationId, OrderActionDecisionOutcome.RequesterUnknown, null,
-                "This action was requested before requesters were recorded. Reject it, and request it again."));
+                "This action was requested before requesters were recorded. Reject it, and request it again."), saga.CorrelationId);
             return;
         }
 
         var requester = new CallerIdentity(saga.RequestedByIssuer, saga.RequestedBySubject, saga.RequestedByName);
         if (decidedBy.IsSameCaller(requester))
         {
-            await context.RespondAsync(new OrderActionDecisionResult(
+            await ReplyAsync(context, new OrderActionDecisionResult(
                 saga.CorrelationId, OrderActionDecisionOutcome.SelfApprovalRefused, null,
-                "An approver may not approve their own request; another approver must decide it. The action is still pending."));
+                "An approver may not approve their own request; another approver must decide it. The action is still pending."), saga.CorrelationId);
             return;
         }
 
@@ -247,8 +258,8 @@ public sealed class OrderActionSaga : MassTransitStateMachine<OrderActionSagaSta
         var actionLabel = saga.ActionType == OrderActionType.Refund ? "refund" : "cancellation";
         var message = $"The {actionLabel} for order {saga.OrderId} was rejected.";
 
-        await context.RespondAsync(new OrderActionDecisionResult(
-            saga.CorrelationId, OrderActionDecisionOutcome.Rejected, null, message));
+        await ReplyAsync(context, new OrderActionDecisionResult(
+            saga.CorrelationId, OrderActionDecisionOutcome.Rejected, null, message), saga.CorrelationId);
 
         await context.Publish(new NotificationRequested(
             saga.CorrelationId, saga.OrderId, saga.ActionType.ToString(), "Rejected", message));
@@ -265,10 +276,10 @@ public sealed class OrderActionSaga : MassTransitStateMachine<OrderActionSagaSta
 
         if (saga.ApprovalResponseAddress is not null)
         {
-            var endpoint = await context.GetSendEndpoint(saga.ApprovalResponseAddress);
-            await endpoint.Send(
+            await BoundedReply.SendAsync(
+                context, saga.ApprovalResponseAddress,
                 new OrderActionDecisionResult(saga.CorrelationId, OrderActionDecisionOutcome.Approved, saga.ExecutionOutcome, context.Message.Detail),
-                sendContext => sendContext.RequestId = saga.ApprovalRequestId);
+                saga.ApprovalRequestId, _replyTimeout, _logger, saga.CorrelationId);
             saga.ApprovalResponseAddress = null;
         }
 
@@ -279,15 +290,31 @@ public sealed class OrderActionSaga : MassTransitStateMachine<OrderActionSagaSta
         await context.TransitionToState(nextState);
     }
 
-    private static OrderActionDecisionResult AlreadyDecidedResult<TMessage>(BehaviorContext<OrderActionSagaState, TMessage> context)
-        where TMessage : class
-    {
-        var reference = context.Message switch
+    /// <summary>
+    /// Answers the request's own response address, under the same bound as every other reply, and
+    /// with the request's <c>RequestId</c> so the requester's client still correlates it. A request
+    /// with no response address was never a request/response call; it is answered as
+    /// <c>RespondAsync</c> always did.
+    /// </summary>
+    private Task ReplyAsync<TResponse>(ConsumeContext context, TResponse response, Guid reference)
+        where TResponse : class =>
+        context.ResponseAddress is { } address
+            ? BoundedReply.SendAsync(context, address, response, context.RequestId, _replyTimeout, _logger, reference)
+            : context.RespondAsync(response);
+
+    private static Guid AlreadyDecidedReference<TMessage>(BehaviorContext<OrderActionSagaState, TMessage> context)
+        where TMessage : class =>
+        context.Message switch
         {
             ApproveOrderAction approve => approve.ApprovalReference,
             RejectOrderAction reject => reject.ApprovalReference,
             _ => context.Saga.CorrelationId
         };
+
+    private static OrderActionDecisionResult AlreadyDecidedResult<TMessage>(BehaviorContext<OrderActionSagaState, TMessage> context)
+        where TMessage : class
+    {
+        var reference = AlreadyDecidedReference(context);
 
         // A retried Approve that lands after the first attempt already finished (Completed/Failed)
         // has a real outcome sitting right here on the saga -- surface it instead of always
@@ -304,7 +331,7 @@ public sealed class OrderActionSaga : MassTransitStateMachine<OrderActionSagaSta
     private static OrderActionDecisionResult NotFoundResult(Guid approvalReference) =>
         new(approvalReference, OrderActionDecisionOutcome.NotFound, null, "No pending action exists for this reference.");
 
-    private static Task RespondNotFoundAsync<TMessage>(ConsumeContext<TMessage> context) where TMessage : class
+    private Task RespondNotFoundAsync<TMessage>(ConsumeContext<TMessage> context) where TMessage : class
     {
         var reference = context.Message switch
         {
@@ -312,6 +339,6 @@ public sealed class OrderActionSaga : MassTransitStateMachine<OrderActionSagaSta
             RejectOrderAction reject => reject.ApprovalReference,
             _ => Guid.Empty
         };
-        return context.RespondAsync(NotFoundResult(reference));
+        return ReplyAsync(context, NotFoundResult(reference), reference);
     }
 }

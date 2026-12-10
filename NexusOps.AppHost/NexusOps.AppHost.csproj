@@ -18,6 +18,13 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- Libraries, not resources: the bus declaration and the rights generator are read at run time,
+         so the AppHost must not generate a Projects.* resource type for them. -->
+    <ProjectReference Include="..\NexusOps.Contracts\NexusOps.Contracts.csproj" IsAspireProjectResource="false" />
+    <ProjectReference Include="..\NexusOps.Messaging\NexusOps.Messaging.csproj" IsAspireProjectResource="false" />
+  </ItemGroup>
+
+  <ItemGroup>
     <PackageReference Include="Aspire.Hosting.JavaScript" Version="13.6.5" />
     <PackageReference Include="Aspire.Hosting.Redis" Version="13.6.5" />
     <PackageReference Include="Aspire.Hosting.RabbitMQ" Version="13.6.5" />

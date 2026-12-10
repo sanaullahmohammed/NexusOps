@@ -15,8 +15,8 @@ namespace NexusOps.IntegrationTests;
 /// cannot race another test's assertions), and each test uses its own seed order ID so no test
 /// depends on another's mutation.
 /// </summary>
+[Collection(IntegrationCollection.Name)]
 public sealed class WorkflowOrchestratorIntegrationTests(WorkflowOrchestratorFixture fixture)
-    : IClassFixture<WorkflowOrchestratorFixture>
 {
     [Fact]
     public async Task InvestigationSaga_HappyPath_ReturnsAggregatedResults()

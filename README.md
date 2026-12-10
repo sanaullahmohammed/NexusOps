@@ -212,7 +212,7 @@ The signing key goes to AgentHost's user secrets, beside the Azure AI key. The i
 dotnet run --project NexusOps.AppHost
 ```
 
-This starts all services, Redis, RabbitMQ, and PostgreSQL with service discovery and telemetry wired automatically via Aspire.
+This starts all services, Redis, RabbitMQ, and PostgreSQL with service discovery and telemetry wired automatically via Aspire. Each service connects to RabbitMQ under its own generated user; no setup step is new, since Aspire generates and persists the passwords itself.
 
 ### 4. Open the Aspire Dashboard
 
@@ -317,6 +317,8 @@ Notes:
 
 **Side effects require approval.** Any operation that changes real-world state (refund, cancellation) goes through the OrderActionSaga with a human approval gate. Read operations auto-execute. The approver must be someone other than the requester. (The saga's terminal-outcome notification carries that same approve/reject decision as its consent, not a separate gate of its own — verified against `OrderActionSaga.cs` in `specs/010-constitution-reconciliation/`; the one terminal outcome with no prior human decision, a pre-approval validation failure, publishes no notification at all.)
 
+**Each service has its own bus identity.** Every service connects to RabbitMQ under its own user, with rights limited to the messages it handles: only the agent host can request or decide, and only the orchestrator can execute. The broker enforces this, so a compromised domain service cannot approve its own refund or send an execution command. Residual risk: a compromised agent host, or a leak of its broker credential, can still state any identity. See [ISSUES.md SEC-6](ISSUES.md#sec-6).
+
 **Saga communication over AMQP.** When sagas dispatch work to domain services, commands flow over RabbitMQ — not HTTP. Full delivery guarantees, retry, and dead-letter handling.
 
 **Domain-pluggable architecture (aspiration, partially met).** The orchestration core (Agent Host, Workflow Orchestrator, Aspire AppHost) is designed to be domain-agnostic, with the E-Commerce domain as a replaceable sample pack, and the same architecture should suit FinOps, ServiceOps, or SupportOps. Today that is only partly true: the core still hardcodes the e-commerce tools, HTTP clients, approval endpoints, system prompt, and per-saga wiring, so a new domain would need core changes. See [ISSUES.md QUA-7](ISSUES.md#qua-7).
@@ -330,6 +332,7 @@ NexusOps.AppHost/          # Aspire AppHost — topology, service discovery, env
 NexusOps.ServiceDefaults/  # Shared class library — OTEL, health checks, resilience (referenced by all services)
 NexusOps.AgentHost/        # ASP.NET Core + Agent Framework — LLM reasoning, tool dispatch, session management
 NexusOps.Contracts/        # Shared library — ToolResult<T>, ToolNames, SeedDataConstants, response DTOs
+NexusOps.Messaging/        # Shared library — generic bus helper and the generator of per-participant RabbitMQ users and rights (feature 028)
 NexusOps.OrderService/     # ASP.NET Core Minimal API — order read operations, in-memory seed data
 NexusOps.InventoryService/ # ASP.NET Core Minimal API — inventory read operations, in-memory seed data
 NexusOps.ProductService/   # ASP.NET Core Minimal API — product read operations, in-memory seed data
@@ -412,6 +415,8 @@ certificate (`dotnet dev-certs https --trust`; on Linux, also add `$HOME/.aspnet
 ```bash
 dotnet test NexusOps.IntegrationTests/NexusOps.IntegrationTests.csproj
 ```
+
+The suite runs under the same per-service bus identities as the application: its scenarios connect as `agent-host`, a refusal test checks that another service's credential is refused (`403`) when it publishes an approval or an execution command and that the order is left unchanged, and a users test checks that every participant's connection string opens a connection. The offline suite also covers the bus declaration, the generated rights, the AppHost wiring and bounded saga replies.
 
 `ci.yml` runs four jobs: `dotnet` (build, unit test, validate the evaluation dataset, and
 compile-only build `NexusOps.IntegrationTests`) and `frontend`/`notification-service` (lint/typecheck)

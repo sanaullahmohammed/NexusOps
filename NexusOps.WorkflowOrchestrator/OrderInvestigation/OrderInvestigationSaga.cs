@@ -1,7 +1,9 @@
 using System.Text.Json;
 using MassTransit;
+using Microsoft.Extensions.Options;
 using NexusOps.Contracts.Dtos;
 using NexusOps.Contracts.Messages;
+using NexusOps.WorkflowOrchestrator.Messaging;
 
 namespace NexusOps.WorkflowOrchestrator.OrderInvestigation;
 
@@ -22,8 +24,14 @@ public sealed class OrderInvestigationSaga : MassTransitStateMachine<OrderInvest
     public Event<InventoryFindingReported> InventoryReported { get; private set; } = null!;
     public Event<ProductFindingReported> ProductReported { get; private set; } = null!;
 
-    public OrderInvestigationSaga()
+    private readonly TimeSpan _replyTimeout;
+    private readonly ILogger<OrderInvestigationSaga> _logger;
+
+    public OrderInvestigationSaga(IOptions<BusRepliesOptions> replies, ILogger<OrderInvestigationSaga> logger)
     {
+        _replyTimeout = TimeSpan.FromSeconds(replies.Value.SendTimeoutSeconds);
+        _logger = logger;
+
         InstanceState(x => x.CurrentState);
 
         // InvestigateOrderRootCause carries no correlation id of its own -- every request starts a
@@ -133,11 +141,13 @@ public sealed class OrderInvestigationSaga : MassTransitStateMachine<OrderInvest
         // The saga responds from whatever consume context happens to finalize it -- never the
         // original request's context -- so the reply is sent explicitly to the address and
         // RequestId captured when InvestigateOrderRootCause was first consumed (research.md
-        // Decision 2), rather than via the ConsumeContext.RespondAsync sugar.
+        // Decision 2), rather than via the ConsumeContext.RespondAsync sugar. The send is bounded
+        // (feature 028 research D8): an address the orchestrator may not use is dropped after
+        // BusReplies:SendTimeoutSeconds, and the finalization below still commits.
         if (saga.ResponseAddress is not null)
         {
-            var endpoint = await context.GetSendEndpoint(saga.ResponseAddress);
-            await endpoint.Send(result, sendContext => sendContext.RequestId = saga.RequestId);
+            await BoundedReply.SendAsync(
+                context, saga.ResponseAddress, result, saga.RequestId, _replyTimeout, _logger, saga.CorrelationId);
             saga.ResponseAddress = null;
         }
 

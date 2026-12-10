@@ -1,8 +1,10 @@
 using MassTransit;
 using NexusOps.AgentHost.Authentication;
+using NexusOps.AgentHost.Messaging;
 using NexusOps.Contracts.Dtos;
 using NexusOps.Contracts.Identity;
 using NexusOps.Contracts.Messages;
+using NexusOps.Messaging;
 
 namespace NexusOps.AgentHost.Endpoints;
 
@@ -32,7 +34,8 @@ public static class ApprovalEndpoints
                 // Blocks until the saga's execution consumer reports a final outcome — the
                 // response carries the real result, not an interim acknowledgment
                 // (research.md Decision 3; timeout budget in contracts/saga-message-contracts.md).
-                var response = await client.GetResponse<OrderActionDecisionResult>(new ApproveOrderAction(id, caller), ct);
+                var response = await client.GetBoundedResponse<ApproveOrderAction, OrderActionDecisionResult>(
+                    new ApproveOrderAction(id, caller), AgentHostBus.ApproveTimeout, ct);
                 return response.Message.DecisionStatus switch
                 {
                     OrderActionDecisionOutcome.SelfApprovalRefused => Refuse(loggers, caller, response.Message,
@@ -84,7 +87,8 @@ public static class ApprovalEndpoints
 
             try
             {
-                var response = await client.GetResponse<OrderActionDecisionResult>(new RejectOrderAction(id, reason, caller), ct);
+                var response = await client.GetBoundedResponse<RejectOrderAction, OrderActionDecisionResult>(
+                    new RejectOrderAction(id, reason, caller), AgentHostBus.RejectTimeout, ct);
                 return Results.Ok(response.Message);
             }
             catch (RequestTimeoutException)
