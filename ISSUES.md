@@ -9,7 +9,8 @@ written against `afc1541` (#89), the master tip after #88's SEC-4 fix - **Third 
 to the second pass, plus [REL-9](#rel-9)): `87ab634` (2026-12-07) - **Fourth pass**
 ([REL-10](#rel-10), [QUA-8](#qua-8), from #155's live verification): `0735100` (2026-12-08) -
 **Fifth pass** ([SEC-6](#sec-6), [SEC-7](#sec-7), [QUA-9](#qua-9), [QUA-10](#qua-10), left out by
-feature 025's #164): `6e22ddd` (2026-12-10)
+feature 025's #164): `6e22ddd` (2026-12-10) - **Sixth pass** ([SEC-8](#sec-8), [SEC-9](#sec-9),
+[REL-11](#rel-11), left out by feature 028's #166): `93c0710` (2026-12-10)
 
 **Verification at first-pass audit time:** `dotnet build` clean · unit tests 174/174 · integration
 tests 4/4 · live evaluation 24/24 (100%) against the full Aspire stack on `gpt-5.4-nano`. Not
@@ -17,12 +18,14 @@ re-run for the second or third pass; the third pass re-read the cited code at `8
 `NexusOps.WorkflowOrchestrator` after its comment-only edits. The fourth pass's two entries come from
 #155's live verification run (unit tests 249/249 at that merge), not from a re-audit. The fifth
 pass's four come from feature 025's design spike and its second `/speckit-analyze`, each re-read
-against the code at `6e22ddd` (unit tests 418/418 at that merge); that is not a re-audit either.
+against the code at `6e22ddd` (unit tests 418/418 at that merge); that is not a re-audit either. The
+sixth pass's three come from feature 028's design spike and implementation, read against the code at
+`93c0710` (unit tests 530/530 and integration tests 26/26 at that merge).
 
 Each finding cites `file:line` against the tree of the pass that last revised it: `424edfc` unless
 the entry says otherwise, and `87ab634` for entries the third pass rewrote (SEC-4's note, SEC-5,
-REL-6 to REL-9, QUA-7, ACC-1), `0735100` for the fourth pass's two additions, and `6e22ddd` for the
-fifth pass's four. Entries not revised since the first pass were not re-verified in the third. Line
+REL-6 to REL-9, QUA-7, ACC-1), `0735100` for the fourth pass's two additions, `6e22ddd` for the
+fifth pass's four, and `93c0710` for the sixth pass's three. Entries not revised since the first pass were not re-verified in the third. Line
 numbers drift; the named symbols do not. SEC-5 in particular **cannot be reproduced at `424edfc`**,
 whose tracked `appsettings.Development.json` still held a real endpoint and deployment name; it is
 true only after #88.
@@ -58,8 +61,10 @@ are listed as `accepted` with the reasoning, not as defects. The distinction bet
 | [SEC-3](#sec-3) | high | **fixed-in-#155** | The paid model endpoint had no rate limiting or prompt-size cap |
 | [SEC-4](#sec-4) | low | **fixed-in-#88** | Tracked `appsettings.Development.json` had drifted from its documented placeholder shape |
 | [SEC-5](#sec-5) | medium | **fixed-in-#150** | AzureAI configuration was never validated at startup; the lazy guards missed the placeholders |
-| [SEC-6](#sec-6) | high | open | Anything that can publish to the bus can forge a requester or a decider |
+| [SEC-6](#sec-6) | high | **fixed-in-#166** | Anything that could publish to the bus could forge a requester or a decider |
 | [SEC-7](#sec-7) | low | open | One identity can spend the whole shared daily token budget |
+| [SEC-8](#sec-8) | medium | open | The domain services' HTTP reads are anonymous inside the network |
+| [SEC-9](#sec-9) | medium | open | The broker is reachable from the whole network, over plain AMQP |
 | [REL-1](#rel-1) | medium | open | Retry coverage stops exactly at the network legs |
 | [REL-2](#rel-2) | medium | **fixed-in-#159** | The session store had a lost-update race |
 | [REL-3](#rel-3) | medium | open | Approval sagas park in `AwaitingApproval` forever |
@@ -70,6 +75,7 @@ are listed as `accepted` with the reasoning, not as defects. The distinction bet
 | [REL-8](#rel-8) | — | accepted | Approval and tool calls block an HTTP request on a saga round-trip |
 | [REL-9](#rel-9) | medium | **fixed-in-#150** | `/approve`'s timeout response claimed an unconfirmed approval was recorded |
 | [REL-10](#rel-10) | low | **fixed-in-#159** | A stalled Redis added its client timeout to every chat, on the request path |
+| [REL-11](#rel-11) | low | open | `CompensateOrderMutation` accepts any target status |
 | [QUA-1](#qua-1) | medium | open | Nothing tests the system prompt's behavioural constraints |
 | [QUA-2](#qua-2) | medium | open | Evaluation dataset is saturated |
 | [QUA-3](#qua-3) | low | open | Nine hardcoded timeouts, none configurable |
@@ -123,7 +129,8 @@ Feature 025 implemented this in #164, as proposed:
 - An action requested before the upgrade has no recorded requester. Approving it answers
   `409 RequesterUnknown`, so it has to be rejected and requested again.
 
-The check trusts the identities carried on the bus. That boundary is [SEC-6](#sec-6).
+The check trusts the identities carried on the bus. That boundary is [SEC-6](#sec-6), fixed in #166
+except against a compromised AgentHost.
 
 In #164's live drill, before the fix alice's approval of her own refund executed. After it, the
 approval was refused and the order was untouched until bob approved it, and the row recorded alice as
@@ -329,7 +336,10 @@ and the entry-point sources were re-read at `87ab634` in the third pass.*
 ---
 
 ### SEC-6
-**Anything that can publish to the bus can forge a requester or a decider.** · `high` · `open`
+**Anything that could publish to the bus could forge a requester or a decider.** · `high` · `fixed-in-#166`
+
+*Fixed in #166 (feature 028, `specs/028-bus-trust/`). The entry below describes the defect as it stood
+at `6e22ddd`.*
 
 *Added in the fifth pass (2026-12-10, against `6e22ddd`), from feature 025's design spike, which
 recommended registering what #164 leaves out.*
@@ -365,6 +375,25 @@ identity, belongs to the same work.
 **Effort.** Medium-large. It touches the broker topology and credentials in the AppHost and in each
 service's MassTransit setup. Signing adds a key-distribution question.
 
+**Fix (#166).** Each of the six bus participants now connects as its own RabbitMQ user, with no tag and
+one permission entry generated from a single declaration (`NexusOps.Contracts/Bus/`, generator in
+`NexusOps.Messaging`). Only `agent-host` may publish the request and decision messages, and only
+`workflow-orchestrator` may publish the execution, compensation, restock and notification messages.
+The domain services and notification-service publish nothing; the domain services only reply, and only
+to the orchestrator's reply names. No participant may read, bind to or configure another's names, and
+the default exchange is closed to all of them. The admin user is the AppHost's and the operator's only.
+In the live drill on the same volumes, all five forgeries that the shared credential had allowed were
+refused with `403 ACCESS_REFUSED`, the broker logged one `access_refused` per attempt naming the user,
+and the normal approval flow still executed (`specs/028-bus-trust/summary.md`).
+
+Of the proposed fix, the per-service credentials are done. Network policy for the broker is deferred
+to [SEC-9](#sec-9), signed identity was not needed for this threat, and the domain services' HTTP reads
+are [SEC-8](#sec-8).
+
+**Residual risk.** Separation of duties now holds against every participant except a compromised
+AgentHost or a leak of AgentHost's broker credential: either can still submit requests and decisions in
+any caller's name, because the saga trusts the identities AgentHost states.
+
 ---
 
 ### SEC-7
@@ -394,6 +423,50 @@ limit. It could be a field per caller in the same daily hash, checked at admissi
 total. The global ceiling stays as the hard cost cap.
 
 **Effort.** Small-medium.
+
+---
+
+### SEC-8
+**The domain services' HTTP reads are anonymous inside the network.** · `medium` · `open`
+
+*Added in the sixth pass (against `93c0710`), split out of SEC-6's proposed fix when #166 closed the bus
+side.*
+
+`NexusOps.OrderService`, `NexusOps.InventoryService` and `NexusOps.ProductService` serve their reads
+(`GET /orders/{id}`, `/orders/anomalies`, `/inventory/{sku}`, `/inventory/alerts`, `/products/...`)
+with no authentication. AgentHost reaches them through named HTTP clients with no credential. Any
+process that can reach those ports can read every order, including amounts and customer IDs.
+
+**Impact.** Read-only: the mutations moved behind the bus, which #166 locked down. But the reads expose
+order data to anything on the network, and an attacker inside it learns exactly which orders to target.
+
+**Proposed fix.** Service-to-service authentication for the reads: mutual TLS or workload identity, with
+each domain service accepting only AgentHost and the orchestrator's consumers.
+
+**Effort.** Medium. It touches each domain service and AgentHost's HTTP clients, and needs a local story
+that keeps `dotnet run --project NexusOps.AppHost` setup-free.
+
+---
+
+### SEC-9
+**The broker is reachable from the whole network, over plain AMQP.** · `medium` · `open`
+
+*Added in the sixth pass (against `93c0710`), from SEC-6's "network policy" bullet, which #166 deferred.*
+
+Since #166 each participant has its own broker user, but every connection is plain `amqp://` on port 5672,
+and nothing restricts which hosts may reach the broker. The passwords and every message, including the
+requester and decider identities, cross the network in clear text. A credential sniffed from the wire
+carries its participant's rights.
+
+**Impact.** It weakens the separation #166 added: AgentHost's credential, the one that can request and
+decide in any caller's name (SEC-6's residual risk), is exposed to anyone who can observe its traffic.
+
+**Proposed fix.** TLS on the broker (`amqps`) with each participant verifying the broker's certificate,
+and network policy so that only the six participants and the operator can reach it. Production can take
+both from the platform (a Kubernetes `NetworkPolicy`, a managed broker's TLS endpoint).
+
+**Effort.** Medium. TLS for the local AppHost needs a development certificate flow, as the HTTPS
+health checks already do.
 
 ---
 
@@ -779,6 +852,26 @@ the drill: the added 2 s is one bound for the read plus one for the save.
 
 ---
 
+### REL-11
+**`CompensateOrderMutation` accepts any target status.** · `low` · `open`
+
+*Added in the sixth pass (against `93c0710`), found by feature 028's design spike.*
+
+The compensation consumer sets the order to whatever status the message names. It does not check that
+the status is the one the order had before the mutation it reverts. Since #166 only
+`workflow-orchestrator` may publish the message, so this is no longer reachable by forgery. It remains
+a correctness gap: a saga bug, or a compensation replayed out of order, can move an order to an
+arbitrary status.
+
+**Impact.** Low while the orchestrator is the only publisher and is correct.
+
+**Proposed fix.** Carry the expected current status (or the mutation's correlation id) on the message
+and refuse a compensation that does not match, as part of [REL-5](#rel-5)'s idempotency keys.
+
+**Effort.** Small, alongside REL-5.
+
+---
+
 ## Quality & observability
 
 ### QUA-1
@@ -940,6 +1033,10 @@ repeat the claim. At `87ab634` it does not hold.
    rules, including the three-way disambiguation between the order tools.
 5. **AppHost.** `AppHost.cs` wires the e-commerce services directly.
 6. **WorkflowOrchestrator.** `Program.cs` carries per-saga wiring (below).
+7. **Bus declaration.** Since #166, `NexusOps.Contracts/Bus/BusDeclaration.cs` names every e-commerce
+   message type with its publisher and consumers, and `AppHost.cs` calls `ConfigureBusIdentities` with
+   the participant list from it. The generator and bus helper in `NexusOps.Messaging` name no message
+   type. A new domain pack would have to add its message types to the declaration.
 
 **Outside the core as Principle V defines it** (domain-specific code that is meant to be swapped, so
 not violations): `NexusOps.Evaluation/Data/eval-cases.json` (all 24 cases are e-commerce) and
@@ -1247,3 +1344,16 @@ Two open questions from 025's requirements checklist
 (`specs/025-authn-approver-identity/checklists/authn-identity.md`) are not registered here:
 - whether a refused self-approval should leave a durable audit record (CHK005);
 - what happens to sessions and pending actions when the configured issuer changes (CHK027).
+
+**Sixth pass (2026-12-10, against `93c0710`).** Feature 028 merged as #166, so [SEC-6](#sec-6) moves from
+`open` to `fixed-in-#166`, as the fifth pass did for SEC-1 and SEC-2. Its body still describes the defect
+at `6e22ddd`. Its status, the tense of its title, the italic note and the fix note changed. The fix note
+records SEC-6's "network policy" bullet as deferred, not done.
+
+This pass also registers three findings that #166 left out, and extends one entry:
+- [SEC-8](#sec-8) (`medium`, the domain services' anonymous HTTP reads), split out of SEC-6;
+- [SEC-9](#sec-9) (`medium`, broker network isolation and TLS), SEC-6's deferred bullet;
+- [REL-11](#rel-11) (`low`, compensation accepts any target status), from the design spike;
+- [QUA-7](#qua-7) gains the bus declaration as a seventh domain-bound surface.
+
+One cross-reference reflects the fix: SEC-1's sentence naming SEC-6 as the bus boundary.
