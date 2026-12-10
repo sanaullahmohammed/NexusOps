@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- The bus helper configures MassTransit's RabbitMQ factory. Pinned to the same 8.5.x line as
+         every other MassTransit* package. -->
+    <PackageReference Include="MassTransit.RabbitMQ" Version="8.5.12" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\NexusOps.Contracts\NexusOps.Contracts.csproj" />
+  </ItemGroup>
+
+</Project>

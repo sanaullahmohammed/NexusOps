@@ -2,6 +2,7 @@ using MassTransit;
 using NexusOps.AgentHost.Authentication;
 using NexusOps.Contracts.Dtos;
 using NexusOps.Contracts.Messages;
+using NexusOps.Messaging;
 using System.Net.Http.Json;
 
 namespace NexusOps.AgentHost.Tools;
@@ -23,14 +24,16 @@ public sealed class OrderTools(
     // one of the parallel legs also times out. This must exceed that worst case, not just the 5s
     // single-leg figure: an 8s client timeout would let the caller see "investigation timed out"
     // for a case the saga was about to answer correctly with a Degraded result.
-    private static readonly RequestTimeout RootCauseTimeout = RequestTimeout.After(s: 12);
+    private static readonly TimeSpan RootCauseBound = TimeSpan.FromSeconds(12);
+    private static readonly RequestTimeout RootCauseTimeout = RequestTimeout.After(s: (int)RootCauseBound.TotalSeconds);
 
     // Covers validation's own 5s per-leg timeout plus transit/serialization headroom
     // (contracts/saga-message-contracts.md's Timeout Budget table, Leg 1). Widened from an initial
     // 8s after live verification observed an occasional spurious timeout under host load with no
     // corresponding broker backlog -- the same "size above the true worst case, not a single leg's
     // figure" correction 005's research.md Decision 2 made for its own root-cause timeout.
-    private static readonly RequestTimeout ActionRequestTimeout = RequestTimeout.After(s: 10);
+    private static readonly TimeSpan ActionRequestBound = TimeSpan.FromSeconds(10);
+    private static readonly RequestTimeout ActionRequestTimeout = RequestTimeout.After(s: (int)ActionRequestBound.TotalSeconds);
 
     private const string UnattributedRequest = "The request could not be attributed to a caller, so it was not sent.";
 
@@ -105,8 +108,8 @@ public sealed class OrderTools(
         try
         {
             var rootCauseClient = clientFactory.CreateRequestClient<InvestigateOrderRootCause>(RootCauseTimeout);
-            var response = await rootCauseClient.GetResponse<RootCauseInvestigationResult>(
-                new InvestigateOrderRootCause(orderId), cancellationToken);
+            var response = await rootCauseClient.GetBoundedResponse<InvestigateOrderRootCause, RootCauseInvestigationResult>(
+                new InvestigateOrderRootCause(orderId), RootCauseBound, cancellationToken);
 
             var result = response.Message;
 
@@ -147,8 +150,8 @@ public sealed class OrderTools(
         try
         {
             var client = clientFactory.CreateRequestClient<RequestOrderRefund>(ActionRequestTimeout);
-            var response = await client.GetResponse<OrderActionRequestResult>(
-                new RequestOrderRefund(orderId, amount, reason, caller), cancellationToken);
+            var response = await client.GetBoundedResponse<RequestOrderRefund, OrderActionRequestResult>(
+                new RequestOrderRefund(orderId, amount, reason, caller), ActionRequestBound, cancellationToken);
 
             return response.Message.Status switch
             {
@@ -189,8 +192,8 @@ public sealed class OrderTools(
         try
         {
             var client = clientFactory.CreateRequestClient<RequestOrderCancellation>(ActionRequestTimeout);
-            var response = await client.GetResponse<OrderActionRequestResult>(
-                new RequestOrderCancellation(orderId, reason, caller), cancellationToken);
+            var response = await client.GetBoundedResponse<RequestOrderCancellation, OrderActionRequestResult>(
+                new RequestOrderCancellation(orderId, reason, caller), ActionRequestBound, cancellationToken);
 
             return response.Message.Status switch
             {

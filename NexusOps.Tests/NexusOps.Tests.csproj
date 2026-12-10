@@ -22,6 +22,9 @@
     <ProjectReference Include="..\NexusOps.OrderService\NexusOps.OrderService.csproj" />
     <ProjectReference Include="..\NexusOps.InventoryService\NexusOps.InventoryService.csproj" />
     <ProjectReference Include="..\NexusOps.WorkflowOrchestrator\NexusOps.WorkflowOrchestrator.csproj" />
+    <ProjectReference Include="..\NexusOps.Messaging\NexusOps.Messaging.csproj" />
+    <ProjectReference Include="..\NexusOps.ProductService\NexusOps.ProductService.csproj" />
+    <ProjectReference Include="..\NexusOps.AppHost\NexusOps.AppHost.csproj" />
   </ItemGroup>
 
   <ItemGroup>

@@ -26,6 +26,7 @@
   <ItemGroup>
     <ProjectReference Include="..\NexusOps.Contracts\NexusOps.Contracts.csproj" />
     <ProjectReference Include="..\NexusOps.ServiceDefaults\NexusOps.ServiceDefaults.csproj" />
+    <ProjectReference Include="..\NexusOps.Messaging\NexusOps.Messaging.csproj" />
   </ItemGroup>
 
 </Project>

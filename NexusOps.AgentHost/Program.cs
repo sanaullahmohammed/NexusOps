@@ -1,4 +1,4 @@
-using MassTransit;
+using NexusOps.AgentHost.Messaging;
 using Microsoft.OpenApi;
 using NexusOps.AgentHost.Endpoints;
 using NexusOps.AgentHost.Extensions;
@@ -58,31 +58,7 @@ builder.Services.AddOptions<ConversationSessionOptions>()
 builder.Services.AddSingleton<ISessionListStore, RedisSessionListStore>();
 builder.Services.AddSingleton<IConversationStore, RedisConversationStore>();
 
-// AgentHost's only saga-facing surface: OrderTools resolves a request client from IClientFactory
-// per call (see OrderTools.cs) and awaits the saga's response. No consumers, no saga logic — that
-// all lives in NexusOps.WorkflowOrchestrator (Constitution Principle I).
-builder.Services.AddMassTransit(x =>
-{
-    // Approval endpoints get proper per-request scoped DI (unlike the singleton OrderTools), so
-    // their request clients are registered directly rather than minted per call via IClientFactory
-    // (research.md Decision 3). Timeouts per contracts/saga-message-contracts.md's budget table:
-    // approval blocks for the worst-case execution chain (order + inventory + compensation legs,
-    // 5s each = 15s) plus headroom; rejection responds immediately, so a much shorter timeout
-    // suffices. Widened from an initial 20s (zero headroom above the 15s worst case, the same
-    // "single leg's figure, not the true worst case" mistake 005's research.md Decision 2 already
-    // corrected once for RootCauseTimeout, and this feature's own ActionRequestTimeout already
-    // repeated once live -- code review finding, fixed here before it recurred live a third time).
-    x.AddRequestClient<ApproveOrderAction>(RequestTimeout.After(s: 25));
-    x.AddRequestClient<RejectOrderAction>(RequestTimeout.After(s: 5));
-
-    x.UsingRabbitMq((context, cfg) =>
-    {
-        var connectionString = builder.Configuration.GetConnectionString("rabbitmq")
-            ?? throw new InvalidOperationException("Missing required configuration: ConnectionStrings:rabbitmq");
-        cfg.Host(new Uri(connectionString));
-        cfg.ConfigureEndpoints(context);
-    });
-});
+builder.Services.AddAgentHostBus(builder.Configuration);
 
 builder.Services.AddToolHandlers(builder.Configuration);
 builder.Services.AddAgentServices(builder.Configuration);

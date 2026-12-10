@@ -1,10 +1,13 @@
 using Aspire.Hosting;
 using Aspire.Hosting.ApplicationModel;
 using Aspire.Hosting.Testing;
+using System.Security.Cryptography;
 using MassTransit;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using NexusOps.Contracts.Bus;
 using NexusOps.Contracts.Messages;
+using NexusOps.Messaging;
 using Npgsql;
 
 namespace NexusOps.IntegrationTests;
@@ -34,6 +37,17 @@ namespace NexusOps.IntegrationTests;
 /// the exact same named volume as a developer's own <c>dotnet run --project NexusOps.AppHost</c>,
 /// failing Postgres startup outright if both run at once, and inheriting stale saga/outbox rows and
 /// durable queues from prior dev sessions even when run alone.
+/// <para>
+/// Feature 028: every bus participant has a RabbitMQ user of its own, so this fixture connects as
+/// <c>agent-host</c> (<c>rabbitmq-agent-host</c>), exactly as the real agent host does, and the
+/// refusal tests open raw connections as other participants through
+/// <see cref="GetBusConnectionStringAsync"/>. The <c>rabbitmq-&lt;participant&gt;</c> connection-string
+/// resources and their password parameters stay in the model when the projects are removed. The
+/// broker's definitions (users and permissions) are a <c>ContainerFileSystemCallbackAnnotation</c>, a
+/// different type from the data volume's <c>ContainerMountAnnotation</c>, so stripping mounts leaves
+/// them in place. Each run gets fresh passwords, supplied through configuration so they are never
+/// written to the developer's AppHost user secrets.
+/// </para>
 /// </remarks>
 public sealed class WorkflowOrchestratorFixture : IAsyncLifetime
 {
@@ -125,6 +139,22 @@ public sealed class WorkflowOrchestratorFixture : IAsyncLifetime
 
     public HttpClient CreateOrderServiceClient() => _app.CreateHttpClient("order-service");
 
+    /// <summary>
+    /// The connection string that logs in to the test broker as <paramref name="participant"/> (a
+    /// <see cref="BusParticipant"/> name), for the refusal tests' raw clients. It holds that
+    /// participant's password: never log it.
+    /// </summary>
+    public async Task<string> GetBusConnectionStringAsync(string participant)
+    {
+        if (!BusParticipant.All.Contains(participant))
+        {
+            throw new ArgumentException($"'{participant}' is not a bus participant.", nameof(participant));
+        }
+
+        return await _app.GetConnectionStringAsync($"rabbitmq-{participant}")
+            ?? throw new InvalidOperationException($"The bus connection string of '{participant}' is unavailable.");
+    }
+
     /// <summary>Stops a domain service resource and waits for it to fully exit.</summary>
     public async Task StopResourceAsync(string resourceName)
     {
@@ -157,6 +187,15 @@ public sealed class WorkflowOrchestratorFixture : IAsyncLifetime
         {
             var appHost = await DistributedApplicationTestingBuilder.CreateAsync<Projects.NexusOps_AppHost>();
 
+            // Fresh bus passwords for this run, from configuration: the parameter resources read
+            // Parameters:<name> before falling back to their persisted user-secrets default, so a test
+            // run neither reuses nor writes the developer's own AppHost secrets.
+            foreach (var participant in BusParticipant.All)
+            {
+                appHost.Configuration[$"Parameters:rabbitmq-{participant}-password"] =
+                    Convert.ToHexString(RandomNumberGenerator.GetBytes(16));
+            }
+
             foreach (var name in ResourcesToRemove)
             {
                 if (appHost.Resources.TryGetByName(name, out var resource))
@@ -170,12 +209,21 @@ public sealed class WorkflowOrchestratorFixture : IAsyncLifetime
             // dotnet run --project NexusOps.AppHost data (see the class-level remarks). Applied to
             // every resource, not a hardcoded name list, so a future resource gaining
             // WithDataVolume() in AppHost.cs can't silently regress to sharing that volume too.
+            // Only ContainerMountAnnotation is removed: the broker's users and permissions are a
+            // ContainerFileSystemCallbackAnnotation, which must stay (feature 028).
             foreach (var resource in appHost.Resources)
             {
                 foreach (var mount in resource.Annotations.OfType<ContainerMountAnnotation>().ToList())
                 {
                     resource.Annotations.Remove(mount);
                 }
+            }
+
+            var broker = appHost.Resources.Single(r => r.Name == "rabbitmq");
+            if (!broker.Annotations.OfType<ContainerFileSystemCallbackAnnotation>().Any())
+            {
+                throw new InvalidOperationException(
+                    "The test broker has no bus definitions: without them it would have no participant users.");
             }
 
             _app = await appHost.BuildAsync();
@@ -186,8 +234,8 @@ public sealed class WorkflowOrchestratorFixture : IAsyncLifetime
                 await _app.ResourceNotifications.WaitForResourceHealthyAsync(resourceName).WaitAsync(StartupTimeout);
             }
 
-            var rabbitConnectionString = await _app.GetConnectionStringAsync("rabbitmq")
-                ?? throw new InvalidOperationException("The test RabbitMQ resource did not publish a connection string.");
+            // The agent host's own identity: the one participant allowed to send these requests.
+            var rabbitConnectionString = await GetBusConnectionStringAsync(BusParticipant.AgentHost);
 
             // Mirrors AgentHost's own bus setup (Program.cs) exactly: request clients only, no
             // consumers of our own, so this test process talks to the sagas over the real bus the
@@ -204,7 +252,7 @@ public sealed class WorkflowOrchestratorFixture : IAsyncLifetime
 
                 x.UsingRabbitMq((context, cfg) =>
                 {
-                    cfg.Host(new Uri(rabbitConnectionString));
+                    cfg.UseNexusOpsHost(BusParticipant.AgentHost, rabbitConnectionString);
                     cfg.ConfigureEndpoints(context);
                 });
             });

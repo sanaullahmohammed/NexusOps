@@ -40,7 +40,9 @@ export async function startNotificationConsumer(connectionString: string): Promi
 
 async function connectWithRetry(connectionString: string, attempt: number): Promise<void> {
   try {
-    const connection = await amqp.connect(connectionString);
+    // The connection name shows in the broker log and the management UI's connection list, next to
+    // the user, so a refused or dropped connection can be tied to this service (feature 028 FR-012).
+    const connection = await amqp.connect(connectionString, { clientProperties: { connection_name: "notification-service" } });
     const channel = await connection.createChannel();
 
     await channel.assertExchange(EXCHANGE_NAME, "fanout", { durable: true });

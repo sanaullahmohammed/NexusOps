@@ -1,9 +1,11 @@
 using MassTransit;
 using MassTransit.Testing;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using NexusOps.Contracts.Dtos;
 using NexusOps.Contracts.Identity;
 using NexusOps.Contracts.Messages;
+using NexusOps.WorkflowOrchestrator.Messaging;
 using OA = NexusOps.WorkflowOrchestrator.OrderAction;
 
 namespace NexusOps.Tests.WorkflowOrchestrator;
@@ -24,6 +26,7 @@ public sealed class OrderActionSagaTests : IAsyncDisposable
     public OrderActionSagaTests()
     {
         _provider = new ServiceCollection()
+            .AddBusReplies(new ConfigurationBuilder().Build())
             .AddMassTransitTestHarness(x =>
             {
                 x.AddSagaStateMachine<OA.OrderActionSaga, OA.OrderActionSagaState>()
