@@ -1,5 +1,6 @@
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using NexusOps.AgentHost.Authentication;
 using NexusOps.AgentHost.Configuration;
 using NexusOps.AgentHost.Services;
 using NexusOps.Tests.AgentHost.ChatGuardrails;
@@ -10,7 +11,9 @@ namespace NexusOps.Tests.Sessions;
 /// <summary>021 FR-008: legacy sessions and unreadable data read as expired, and are never refreshed.</summary>
 public class SessionStoreLegacyTests
 {
+    private static readonly SessionOwner Owner = SessionOwner.For(TestCallers.Alice);
     private static readonly TimeSpan Guard = TimeSpan.FromSeconds(10);
+    private static string Current(SessionOwner owner, string id) => $"nexusops:session:v3:{owner}:{id}";
     private static string V2(string id) => $"nexusops:session:v2:{id}";
     private const string Valid = """{"role":"user","content":"SECRET-CONTENT","timestamp":"2026-12-08T00:00:00+00:00"}""";
 
@@ -42,14 +45,17 @@ public class SessionStoreLegacyTests
         var (store, list, logs, _) = Create();
         var id = Guid.NewGuid().ToString();
         var legacy = $"nexusops:session:{id}";
+        var v2 = V2(id);
         list.SeedRaw(legacy, TimeSpan.FromMinutes(2), """[{"role":"user","content":"x","timestamp":"2026-12-08T00:00:00+00:00"}]""");
+        list.SeedRaw(v2, TimeSpan.FromMinutes(3), Valid);
 
-        var result = await store.GetHistoryAsync(id);
+        var result = await store.GetHistoryAsync(Owner, id);
 
         Assert.Equal(HistoryOutcome.Missing, result.Outcome);
         Assert.Empty(logs.Entries);
-        Assert.DoesNotContain(list.Calls, c => c.Key == legacy);
+        Assert.DoesNotContain(list.Calls, c => c.Key == legacy || c.Key == v2);
         Assert.Equal(TimeSpan.FromMinutes(2), list.TtlOf(legacy));
+        Assert.Equal(TimeSpan.FromMinutes(3), list.TtlOf(v2));
     }
 
     [Fact]
@@ -57,9 +63,9 @@ public class SessionStoreLegacyTests
     {
         var (store, list, logs, _) = Create();
         var id = Guid.NewGuid().ToString();
-        list.SeedRaw(V2(id), TimeSpan.FromMinutes(5), Valid, "not-json{");
+        list.SeedRaw(Current(Owner, id), TimeSpan.FromMinutes(5), Valid, "not-json{");
 
-        var result = await store.GetHistoryAsync(id);
+        var result = await store.GetHistoryAsync(Owner, id);
 
         Assert.Equal(HistoryOutcome.Missing, result.Outcome);
         AssertSerialisationOnce(logs, id, loaded: true, count: 2);
@@ -70,13 +76,13 @@ public class SessionStoreLegacyTests
     {
         var (store, list, _, _) = Create();
         var id = Guid.NewGuid().ToString();
-        list.SeedRaw(V2(id), TimeSpan.FromMinutes(5), Valid, "not-json{");
+        list.SeedRaw(Current(Owner, id), TimeSpan.FromMinutes(5), Valid, "not-json{");
 
-        await store.GetHistoryAsync(id);
+        await store.GetHistoryAsync(Owner, id);
 
         Assert.Equal(0, list.CallCount(SessionListOp.Refresh));
         Assert.Equal(1, list.CallCount(SessionListOp.Delete));
-        Assert.False(list.Exists(V2(id)));
+        Assert.False(list.Exists(Current(Owner, id)));
     }
 
     [Fact]
@@ -84,11 +90,11 @@ public class SessionStoreLegacyTests
     {
         var (store, list, logs, _) = Create(50);
         var id = Guid.NewGuid().ToString();
-        list.SeedRaw(V2(id), TimeSpan.FromMinutes(5), "not-json{");
+        list.SeedRaw(Current(Owner, id), TimeSpan.FromMinutes(5), "not-json{");
         list.HangOn(SessionListOp.Delete);
 
         var started = DateTime.UtcNow;
-        var result = await store.GetHistoryAsync(id).WaitAsync(Guard);
+        var result = await store.GetHistoryAsync(Owner, id).WaitAsync(Guard);
 
         Assert.Equal(HistoryOutcome.Missing, result.Outcome);
         Assert.True(DateTime.UtcNow - started < TimeSpan.FromSeconds(3));
@@ -105,9 +111,9 @@ public class SessionStoreLegacyTests
     {
         var (store, list, logs, _) = Create();
         var id = Guid.NewGuid().ToString();
-        list.SeedRaw(V2(id), TimeSpan.FromMinutes(5), element);
+        list.SeedRaw(Current(Owner, id), TimeSpan.FromMinutes(5), element);
 
-        var result = await store.GetHistoryAsync(id);
+        var result = await store.GetHistoryAsync(Owner, id);
 
         Assert.Equal(HistoryOutcome.Missing, result.Outcome);
         Assert.Equal("serialisation", Field(Assert.Single(logs.Named("session.degraded")), "ErrorCategory"));
@@ -118,10 +124,10 @@ public class SessionStoreLegacyTests
     {
         var (store, list, logs, _) = Create();
         var id = Guid.NewGuid().ToString();
-        list.SeedRaw(V2(id), TimeSpan.FromMinutes(5), Valid);
+        list.SeedRaw(Current(Owner, id), TimeSpan.FromMinutes(5), Valid);
         list.FailOn(SessionListOp.Read, new RedisServerException("WRONGTYPE Operation against a key holding the wrong kind of value"));
 
-        var result = await store.GetHistoryAsync(id);
+        var result = await store.GetHistoryAsync(Owner, id);
 
         Assert.Equal(HistoryOutcome.Missing, result.Outcome);
         AssertSerialisationOnce(logs, id, loaded: false, count: 0);
@@ -136,7 +142,7 @@ public class SessionStoreLegacyTests
         var id = Guid.NewGuid().ToString();
         list.FailOn(SessionListOp.Append, new RedisServerException("WRONGTYPE Operation against a key holding the wrong kind of value"));
 
-        var confirmed = await store.AppendTurnsAsync(id, [new ConversationTurn("user", "SECRET-CONTENT", DateTimeOffset.UtcNow)], options);
+        var confirmed = await store.AppendTurnsAsync(Owner, id, [new ConversationTurn("user", "SECRET-CONTENT", DateTimeOffset.UtcNow)], options);
 
         Assert.False(confirmed);
         AssertSerialisationOnce(logs, id, loaded: false, count: 0);
@@ -150,21 +156,21 @@ public class SessionStoreLegacyTests
         var (store, list, logs, options) = Create();
         var oldId = Guid.NewGuid().ToString();
         if (legacy) list.SeedRaw($"nexusops:session:{oldId}", TimeSpan.FromMinutes(2), "[]");
-        else list.SeedRaw(V2(oldId), TimeSpan.FromMinutes(2), "not-json{");
+        else list.SeedRaw(Current(Owner, oldId), TimeSpan.FromMinutes(2), "not-json{");
         var service = new AgentService(FakeAgent.Echoing("reply"), store, Options.Create(options),
-            new Logger<AgentService>(logs), NoOpDailyTokenBudget.Instance);
+            new Logger<AgentService>(logs), NoOpDailyTokenBudget.Instance, new CallerContext());
 
-        var (_, newId, _) = await service.SendAsync("hello", oldId);
+        var (_, newId, _) = await service.SendAsync("hello", oldId, TestCallers.Alice);
 
         Assert.NotEqual(oldId, newId);
-        Assert.Equal(2, list.ElementsOf(V2(newId)).Count);
+        Assert.Equal(2, list.ElementsOf(Current(Owner, newId)).Count);
         Assert.DoesNotContain(list.Calls, c => c.Op == SessionListOp.Append && c.Key.EndsWith(oldId));
         var before = logs.Named("session.degraded").Count();
 
-        var (_, again, _) = await service.SendAsync("second", newId);
+        var (_, again, _) = await service.SendAsync("second", newId, TestCallers.Alice);
 
         Assert.Equal(newId, again);
         Assert.Equal(before, logs.Named("session.degraded").Count());
-        Assert.Equal(4, list.ElementsOf(V2(newId)).Count);
+        Assert.Equal(4, list.ElementsOf(Current(Owner, newId)).Count);
     }
 }

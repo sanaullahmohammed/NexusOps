@@ -2,6 +2,7 @@ using Microsoft.Agents.AI;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
+using NexusOps.AgentHost.Authentication;
 using NexusOps.AgentHost.Configuration;
 using NexusOps.AgentHost.Services;
 using NexusOps.Tests.Sessions;
@@ -21,14 +22,15 @@ public class UsageAccountingTests
             new FakeConversationStore(),
             Options.Create(new ConversationSessionOptions()),
             NullLogger<AgentService>.Instance,
-            _budget);
+            _budget,
+            new CallerContext());
 
     [Fact]
     public async Task TheProvidersTotal_IsCharged_WhenReported()
     {
         var agent = new FakeAgent(_ => "ok") { UsageToReport = new UsageDetails { InputTokenCount = 100, OutputTokenCount = 20, TotalTokenCount = 125 } };
 
-        await Create(agent).SendAsync("hello", null);
+        await Create(agent).SendAsync("hello", null, TestCallers.Alice);
 
         Assert.Equal([125L], _budget.Charges);
     }
@@ -38,7 +40,7 @@ public class UsageAccountingTests
     {
         var agent = new FakeAgent(_ => "ok") { UsageToReport = new UsageDetails { InputTokenCount = 100, OutputTokenCount = 20 } };
 
-        await Create(agent).SendAsync("hello", null);
+        await Create(agent).SendAsync("hello", null, TestCallers.Alice);
 
         Assert.Equal([120L], _budget.Charges);
     }
@@ -49,7 +51,7 @@ public class UsageAccountingTests
         // 40 prompt characters + 8 response characters = 48, at ~4 per token = 12.
         var agent = new FakeAgent(_ => "12345678");
 
-        await Create(agent).SendAsync(new string('p', 40), null);
+        await Create(agent).SendAsync(new string('p', 40), null, TestCallers.Alice);
 
         Assert.Equal([12L], _budget.Charges);
     }
@@ -59,7 +61,7 @@ public class UsageAccountingTests
     {
         var agent = FakeAgent.Failing();
 
-        var ex = await Assert.ThrowsAsync<AgentInvocationException>(() => Create(agent).SendAsync(new string('p', 41), null));
+        var ex = await Assert.ThrowsAsync<AgentInvocationException>(() => Create(agent).SendAsync(new string('p', 41), null, TestCallers.Alice));
 
         Assert.NotNull(ex.SessionId);
         Assert.Equal([11L], _budget.Charges); // ceil(41 / 4)
@@ -75,7 +77,7 @@ public class UsageAccountingTests
         await cts.CancelAsync();
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(
-            () => Create(agent).SendAsync(new string('p', 41), null, cts.Token));
+            () => Create(agent).SendAsync(new string('p', 41), null, TestCallers.Alice, cts.Token));
 
         Assert.Equal([11L], _budget.Charges); // ceil(41 / 4)
     }

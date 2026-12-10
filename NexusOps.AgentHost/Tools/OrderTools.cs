@@ -1,4 +1,5 @@
 using MassTransit;
+using NexusOps.AgentHost.Authentication;
 using NexusOps.Contracts.Dtos;
 using NexusOps.Contracts.Messages;
 using System.Net.Http.Json;
@@ -12,6 +13,9 @@ public sealed class OrderTools(
     // itself singleton-safe and exists precisely to create a request client from a component that
     // isn't inside a consumer's DI scope (here, an AgentHost tool handler).
     IClientFactory clientFactory,
+    // The caller of the chat turn in progress. The mutation tools attribute a request to it and to
+    // nothing else: a tool argument comes from the model, and an identity must never (feature 025, D8).
+    ICallerContext callerContext,
     ILogger<OrderTools> logger)
 {
     // InvestigationFanOutConsumer's own per-source timeout is 5s (order lookup, then inventory and
@@ -27,6 +31,8 @@ public sealed class OrderTools(
     // corresponding broker backlog -- the same "size above the true worst case, not a single leg's
     // figure" correction 005's research.md Decision 2 made for its own root-cause timeout.
     private static readonly RequestTimeout ActionRequestTimeout = RequestTimeout.After(s: 10);
+
+    private const string UnattributedRequest = "The request could not be attributed to a caller, so it was not sent.";
 
     public async Task<ToolResult<OrderAnomaly[]>> InvestigateOrderAnomalyAsync(
         string? status = null,
@@ -132,11 +138,17 @@ public sealed class OrderTools(
         string? reason = null,
         CancellationToken cancellationToken = default)
     {
+        if (callerContext.Current is not { } caller)
+        {
+            logger.LogWarning("Refund request for {OrderId} had no authenticated caller and was not sent", orderId);
+            return ToolResult<OrderActionRequestResult>.Fail(UnattributedRequest);
+        }
+
         try
         {
             var client = clientFactory.CreateRequestClient<RequestOrderRefund>(ActionRequestTimeout);
             var response = await client.GetResponse<OrderActionRequestResult>(
-                new RequestOrderRefund(orderId, amount, reason), cancellationToken);
+                new RequestOrderRefund(orderId, amount, reason, caller), cancellationToken);
 
             return response.Message.Status switch
             {
@@ -168,11 +180,17 @@ public sealed class OrderTools(
         string? reason = null,
         CancellationToken cancellationToken = default)
     {
+        if (callerContext.Current is not { } caller)
+        {
+            logger.LogWarning("Cancellation request for {OrderId} had no authenticated caller and was not sent", orderId);
+            return ToolResult<OrderActionRequestResult>.Fail(UnattributedRequest);
+        }
+
         try
         {
             var client = clientFactory.CreateRequestClient<RequestOrderCancellation>(ActionRequestTimeout);
             var response = await client.GetResponse<OrderActionRequestResult>(
-                new RequestOrderCancellation(orderId, reason), cancellationToken);
+                new RequestOrderCancellation(orderId, reason, caller), cancellationToken);
 
             return response.Message.Status switch
             {

@@ -2,6 +2,7 @@ using System.Diagnostics.Metrics;
 using System.Net;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using NexusOps.AgentHost.Authentication;
 using NexusOps.AgentHost.Guardrails;
 
 namespace NexusOps.Tests.AgentHost.ChatGuardrails;
@@ -77,6 +78,9 @@ public class GuardrailObservabilityTests
             var text = entry.Message + string.Join(" ", entry.State.Select(kv => $"{kv.Key}={kv.Value}"));
             Assert.DoesNotContain(SecretPrompt, text);
             Assert.DoesNotContain(Caller, text);
+            Assert.DoesNotContain("alice", text);
+            Assert.DoesNotContain("dotnet-user-jwts", text);
+            Assert.DoesNotContain("eyJ", text);
         }
     }
 
@@ -84,7 +88,7 @@ public class GuardrailObservabilityTests
     {
         var entry = Assert.Single(logs.Named("chat_guardrail.rejected"), e => e.Message.Contains(guardrail));
         var token = entry.State.Single(kv => kv.Key == "CallerToken").Value as string;
-        Assert.Equal(CallerLogToken.For(IPAddress.Parse(Caller)), token);
+        Assert.Equal(PrincipalLogToken.For(TestCallers.Alice), token);
     }
 
     [Theory]

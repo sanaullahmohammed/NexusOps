@@ -2,7 +2,7 @@
 
 <!-- SPECKIT START -->
 
-**Active Feature Plan**: [specs/021-session-store-hardening/plan.md](specs/021-session-store-hardening/plan.md)
+**Active Feature Plan**: [specs/025-authn-approver-identity/plan.md](specs/025-authn-approver-identity/plan.md)
 
 ## Project Overview
 
@@ -19,7 +19,7 @@ Every request follows one of two paths, chosen by the AI agent:
 
 Two saga designs:
 - `OrderInvestigationSaga` — fans out reads across Order, Inventory, and Product services in parallel, returns partial results on degradation. **Implemented** (feature 005).
-- `OrderActionSaga` — state-mutating operations (refund, cancel) with a mandatory human approval gate before execution; a notification is published on every terminal outcome that follows a human decision (`Rejected`, `Completed`, `Failed`-via-execution) — a pre-approval validation `Failed` publishes none. **Implemented** (feature 006).
+- `OrderActionSaga` — state-mutating operations (refund, cancel) with a mandatory human approval gate before execution, where the approver must be someone other than the requester (feature 025); a notification is published on every terminal outcome that follows a human decision (`Rejected`, `Completed`, `Failed`-via-execution) — a pre-approval validation `Failed` publishes none. **Implemented** (feature 006).
 
 ## Repository Structure
 
@@ -62,6 +62,24 @@ specs/                     # Feature specifications, plans, and task lists
 ## Current Build State
 
 **Implemented:**
+- **Caller authentication and approver identity** (feature 025, `specs/025-authn-approver-identity/`, ISSUES.md SEC-1, SEC-2): AgentHost no longer serves anonymous chats or approvals, nobody can approve their own request, and a conversation belongs to the caller who started it.
+  - **What changed:**
+    - JWT bearer authentication (`Authentication:Schemes:Bearer`, bound by JwtBearer itself) with two policies: `chat` (`NexusOps.Chat`) on `POST /api/chat` and session ending, `approver` (`NexusOps.Approver`) on `/approve` and `/reject`. `/health`, `/alive` and the domain services stay anonymous. Every refused credential gets the same `401`, `WWW-Authenticate: Bearer` and an empty body; a missing role gets an empty `403`;
+    - startup validation (`CallerAuthenticationOptionsValidator`, `ValidateOnStart`) of both sections, naming every bad key: exactly one of `Authority` (production OIDC) and `SigningKeys` (`dotnet user-jwts`, local), at least one audience, an `https` `Authority`, and the five `CallerAuthentication` keys. No setting turns authentication off;
+    - a caller is `CallerIdentity(Issuer, Subject, DisplayName)`, compared on issuer and subject only. The requester comes from the chat's authenticated caller through `ICallerContext` (an `AsyncLocal` the turn sets), never from a tool argument; the decider comes from `/approve`'s or `/reject`'s principal. Both travel on the action messages, and the saga records them in six nullable columns (migration `AddRequesterAndDecider`);
+    - the saga answers a self-approval `SelfApprovalRefused` (HTTP `403` ProblemDetails) and the approval of an action with no recorded requester `RequesterUnknown` (`409`); both leave the action pending. A requester may still reject their own action;
+    - sessions live at `nexusops:session:v3:{owner}:{id}`, where the owner is a SHA-256 digest of issuer and subject, so another caller's `sessionId` reads as missing and v2 keys are never touched. `DELETE /api/chat/sessions/{sessionId}` ends the caller's own session (`204`, `400`, `503`), outside the cost guardrails;
+    - the per-caller rate limit is partitioned by identity, not address, and `chat_guardrail.rejected` and the new `approval.refused` log an 8-character principal token, never a name, subject or token;
+    - `NexusOps.Evaluation`'s live mode reads `AGENTHOST_BEARER_TOKEN`; without it it prints `SKIPPED`, and a `401`/`403` exits `1`.
+  - **Live verification** (`summary.md`, real AppHost, same volumes before and after): before, an anonymous chat answered `200`, alice approved her own refund and it executed, bob resumed alice's session and read her code word, ending a session was `404`, and anonymous traffic starved alice's allowance (`429`). After, the anonymous chat was `401`, alice's self-approval `403 SelfApprovalRefused` with the order untouched until bob approved it (row: requester alice, decider bob), bob's use of alice's `sessionId` got a new session with her key unchanged, `DELETE` answered `204` without touching another caller's key, a pre-upgrade pending action answered `409 RequesterUnknown` and could still be rejected, a pre-upgrade v2 session was left byte-identical, and 11 anonymous chats got `401` while alice still got `200`. With no signing key, `agent-host` failed at startup naming `Authentication:Schemes:Bearer` and printing the `dotnet user-jwts create` command. The log held no name, issuer, header or JWT.
+  - **Non-obvious findings** (research.md):
+    - `IncludeErrorDetails` defaults to `true`, which puts the reason (bad signature, wrong issuer, expiry time) in `WWW-Authenticate`; set to `false`, every refusal is identical (E1);
+    - `MapInboundClaims` defaults to `true` and renames `sub` to `nameid`, so a subject lookup finds nothing; it is set to `false` in code (E5);
+    - authentication must run before the rate limiter: limiter-first lets anonymous traffic spend a real caller's allowance (E3, and the before drill's step 7);
+    - a tool must not take the caller as an argument: the model filled injected `requestedBy` and `nexusops.caller` arguments, while the `AsyncLocal` caller context flowed correctly into concurrent tool calls (E4);
+    - `dotnet user-jwts` rewrites `appsettings.Development.json` in its own serialisation (`<` becomes `\u003C`); the file is committed in that form, a fixed point, so minting a token leaves `git status` clean (E2, verified live in T064);
+    - JwtBearer checks an `http` `Authority` only when it first builds its options, on the first request, so the validator checks it at startup instead (D5).
+  - `dotnet test NexusOps.deployable.slnf`: 418/418 (106 new, hermetic); `NexusOps.IntegrationTests`: 5/5 (one new: a request in the pre-upgrade shape).
 - **Session store hardening** (feature 021, `specs/021-session-store-hardening/`, ISSUES.md REL-2, REL-10): the conversation store no longer loses overlapping turns and no longer stalls a chat for ~10 s when Redis hangs.
   - **What changed:**
     - a save is one Lua script on a `nexusops:session:v2:{id}` list, doing RPUSH, LTRIM and EXPIRE together, so concurrent turns on one session both land, each pair contiguous;
@@ -110,7 +128,7 @@ specs/                     # Feature specifications, plans, and task lists
 - **NexusOps.WorkflowOrchestrator** (feature 005): new MassTransit v8 host running `OrderInvestigationSaga`, a `MassTransitStateMachine` persisted in PostgreSQL via EF Core with optimistic concurrency (`RowVersion` mapped to Postgres `xmin`). Order-specific code lives entirely in `NexusOps.WorkflowOrchestrator/OrderInvestigation/`, registered into the domain-agnostic host via a single `AddOrderInvestigationSaga(...)` call — deleting that folder and call leaves the host compiling and running with no domain knowledge. A separate `InvestigationFanOutConsumer` (not the saga itself) fans out three parallel/sequenced MassTransit request/response calls to new consumers in Order/Inventory/Product services (`RequestOrderFindingConsumer`, `RequestInventoryFindingConsumer`, `RequestProductFindingConsumer`), each bounded by its own 5s timeout; the saga reacts to the resulting `*FindingReported` events, finalizing as `Complete`, `Degraded` (naming which source is unavailable/timed out), or `Failed` (only when the order itself can't be identified). No approval gate — this saga is read-only **Correction (2026-12-07, branch `014-register-second-pass-corrections`):** the "deleting that folder and call leaves the host compiling and running" claim above is false and was never recorded as verified — `Program.cs` references this saga in five places beyond the registration call (the `using`, `AddNpgsqlDbContext`, `Exclude<…SagaState>`, a manual `ReceiveEndpoint`, `MigrateAsync`; at feature 005's own commit `fa76d08` it already referenced `OrderInvestigation` outside the registration call in three places: the `using` of its namespace, and `OrderInvestigationDbContext` in `AddNpgsqlDbContext` and `MigrateAsync`), and its migrations live in the root `Migrations/` folder, so deleting `OrderInvestigation/` breaks the build (ISSUES.md QUA-7). This bullet is left as-written to record what feature 005 claimed at the time.
 - New Saga-path tool `investigate_order_root_cause` (alongside the unchanged Direct-path `investigate_order_anomaly`): AgentHost holds a MassTransit `IRequestClient<InvestigateOrderRootCause>`; the saga responds by resolving the request's captured `ResponseAddress`/`RequestId` rather than `RespondAsync`, since it finalizes from a different consume context than the one that started it. Agent routing instructions now distinguish three shapes: broad anomaly listing, a specific order's plain status, and a specific order's cross-service "why" investigation. Verified live end-to-end with real Azure AI credentials, real RabbitMQ, and real PostgreSQL: a healthy investigation correctly cites the causing SKU's stockout; killing a domain service mid-investigation correctly returns a `Degraded` result naming the unavailable source rather than hanging or erroring; all three routing shapes select the correct tool
 - AgentHost: Azure AI Foundry agent wired via `AzureOpenAIClient` → `AIAgent`, session-aware `POST /api/chat` endpoint
-- **Session Management** (feature #2, corrected by feature #3): Redis-backed conversation history on `POST /api/chat`; client supplies optional `sessionId`, server mints a new UUID v4 if absent; history loaded/saved per request; 30-min sliding TTL; 20-message cap (oldest-first trim); structured lifecycle logging (`session.created`, `session.history_loaded`, `session.history_saved`, `session.degraded`) with a single hashed session token shared by all emitters. The store reports `Found`/`Missing`/`Unavailable`: a missing session mints a replacement, an unreachable store **preserves the caller's `sessionId`** and runs the turn statelessly. A blank prompt returns 400; an agent failure returns 500 carrying the `sessionId` the user turn was persisted under
+- **Session Management** (feature #2, corrected by feature #3): Redis-backed conversation history on `POST /api/chat`, bound to its caller since feature 025 (owner-scoped `nexusops:session:v3:{owner}:{id}` key; another caller's `sessionId` reads as missing and gets a new one; `DELETE /api/chat/sessions/{sessionId}` ends the caller's own session: `204`, `400`, or `503` when unconfirmed); client supplies optional `sessionId`, server mints a new UUID v4 if absent; history loaded/saved per request; 30-min sliding TTL; 20-message cap (oldest-first trim); structured lifecycle logging (`session.created`, `session.history_loaded`, `session.history_saved`, `session.degraded`, and since feature 025 `session.ended {SessionIdPrefix} {Removed}`) with a single hashed session token shared by all emitters. The store reports `Found`/`Missing`/`Unavailable`: a missing session mints a replacement, an unreachable store **preserves the caller's `sessionId`** and runs the turn statelessly. A blank prompt returns 400; an agent failure returns 500 carrying the `sessionId` the user turn was persisted under
 - **NexusOps.Contracts**: Shared library with `ToolResult<T>`, `ToolNames`, `SeedDataConstants`, and all response DTOs
 - **NexusOps.OrderService**: ASP.NET Core Minimal API — `GET /orders/anomalies`, `GET /orders/{id}`, in-memory seed data (11 orders, dates relative to the current date via `TimeProvider`). An order's anomaly type comes from an explicit `AnomalyReason` on the order, never from the query filter
 - **NexusOps.InventoryService**: ASP.NET Core Minimal API — `GET /inventory/alerts`, `GET /inventory/{sku}`, in-memory seed data (15 records)
@@ -119,8 +137,8 @@ specs/                     # Feature specifications, plans, and task lists
 - Agent instructions updated with canonical tool routing rules, multi-tool cross-service composition guidance, and (feature 006) an explicit constraint that a mutation tool's result must always be reported as pending approval, never as completed
 - **NexusOps.ServiceDefaults**: shared class library — `AddServiceDefaults()`, `ConfigureOpenTelemetry()`, `AddDefaultHealthChecks()`, `MapDefaultEndpoints()` in `namespace Microsoft.Extensions.Hosting`; referenced by all six service projects (AgentHost, Server, the three domain services, and WorkflowOrchestrator)
 - Frontend: React + Vite scaffold with Aspire proxy integration (dev proxy falls back to localhost when the AppHost is not the launcher)
-- **NexusOps.Tests**: xUnit suite covering anomaly classification and severity, order seed integrity, session resolution across store outages, turn trimming, startup config validation, tool cancellation, the investigation saga (feature 005), the action saga's full approve/reject/execute/compensate lifecycle plus concurrent-decision safety (feature 006), and (feature 007) `NexusOps.Evaluation`'s dataset validation, tool-invocation extraction, and live-runner reachability/scoring. Unit-level only — no Redis, Postgres, RabbitMQ, or Azure AI dependency (MassTransit's in-memory test harness, a fake `HttpMessageHandler`), so it runs on fork PRs; 312/312 passing, including (feature 013) Azure AI options validation, `ValidateOnStart` startup wiring, and the approval endpoints' 504 responses; (feature 018) the chat cost guardrails end to end on a loopback host with a fake tally and a manual clock; and (feature 021) the session store over an in-memory `ISessionListStore` double: atomic overlapping saves, the per-call bound, legacy and unreadable data, and the honest-500 detail
-- Health endpoints: `/health` is mapped in **all** environments across every service and returns `{"status":"healthy"}` as JSON; `/alive` remains Development-only. AgentHost's `/health` reports only checks tagged `ready` — the Redis check is deliberately excluded, because the service is designed to keep serving when the store is unreachable, and failing readiness for it would remove the pod from rotation exactly when it can still answer
+- **NexusOps.Tests**: xUnit suite covering anomaly classification and severity, order seed integrity, session resolution across store outages, turn trimming, startup config validation, tool cancellation, the investigation saga (feature 005), the action saga's full approve/reject/execute/compensate lifecycle plus concurrent-decision safety (feature 006), and (feature 007) `NexusOps.Evaluation`'s dataset validation, tool-invocation extraction, and live-runner reachability/scoring. Unit-level only — no Redis, Postgres, RabbitMQ, or Azure AI dependency (MassTransit's in-memory test harness, a fake `HttpMessageHandler`), so it runs on fork PRs; 418/418 passing, including (feature 013) Azure AI options validation, `ValidateOnStart` startup wiring, and the approval endpoints' 504 responses; (feature 018) the chat cost guardrails end to end on a loopback host with a fake tally and a manual clock; and (feature 021) the session store over an in-memory `ISessionListStore` double: atomic overlapping saves, the per-call bound, legacy and unreadable data, and the honest-500 detail; and (feature 025) authentication and authorization over in-memory signed JWTs (every invalid credential, roles, startup validation), the caller context reaching the mutation tools, the saga's requester/decider recording and self-approval refusal, the approval endpoints' 403/409 mapping, owner-scoped sessions and session ending
+- Health endpoints (anonymous: since feature 025 `POST /api/chat`, `DELETE /api/chat/sessions/{sessionId}` and the approval endpoints need a bearer token, while health needs none): `/health` is mapped in **all** environments across every service and returns `{"status":"healthy"}` as JSON; `/alive` remains Development-only. AgentHost's `/health` reports only checks tagged `ready` — the Redis check is deliberately excluded, because the service is designed to keep serving when the store is unreachable, and failing readiness for it would remove the pod from rotation exactly when it can still answer
 
 **Planned (from roadmap):**
 - React chat UI (replacing scaffold)
@@ -142,6 +160,12 @@ specs/                     # Feature specifications, plans, and task lists
 # dotnet user-secrets set "AzureAI:ApiKey"         "<your-api-key>"
 # or, for CI/containers, the env forms: AzureAI__Endpoint, AzureAI__DeploymentName, AzureAI__ApiKey
 
+# Caller authentication (feature 025): AgentHost also refuses to start without Authentication:Schemes:Bearer
+# settings. The issuer and audience are committed; only the signing key is per developer, in user secrets.
+# Run once per developer; -o token prints a token, and git status stays clean:
+# dotnet user-jwts create --project NexusOps.AgentHost --audience nexusops-agent-host \
+#   --name alice --role NexusOps.Chat --role NexusOps.Approver --valid-for 1d -o token
+
 dotnet run --project NexusOps.AppHost
 ```
 
@@ -150,14 +174,19 @@ Aspire starts all services, Redis, RabbitMQ, and PostgreSQL. The developer dashb
 ```bash
 # Send a chat request (new session — server mints a sessionId)
 curl -X POST http://localhost:<port>/api/chat \
+  -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json" \
   -d '{"prompt": "Show me all delayed orders"}'
 # Response: { "response": "...", "sessionId": "<guid>", "toolsInvoked": ["investigate_order_anomaly"] }
 
 # Continue the conversation (supply the sessionId from the previous response)
 curl -X POST http://localhost:<port>/api/chat \
+  -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json" \
   -d '{"prompt": "What is the status of the second one?", "sessionId": "<guid>"}'
+
+# End your own session (204; 503 if the store could not confirm). A request with no token gets 401.
+curl -X DELETE http://localhost:<port>/api/chat/sessions/<guid> -H "Authorization: Bearer $TOKEN"
 ```
 
 ## Project Conventions
@@ -182,7 +211,7 @@ This matches the pattern used by all existing projects (`NexusOps.AgentHost`, `N
 
 - **LLM for cognition, bus for durability.** The agent decides; MassTransit guarantees. Responsibilities never cross.
 - **Curated tools over raw Swagger.** Agent sees `investigate_order_anomaly`, not `GET /orders?status=delayed`. Better routing, safer boundaries.
-- **Side effects require approval.** Any mutation goes through `OrderActionSaga` with a human approval gate. Reads auto-execute.
+- **Side effects require approval.** Any mutation goes through `OrderActionSaga` with a human approval gate, and the approver must be someone other than the requester. Reads auto-execute.
 - **AMQP for saga-to-service communication.** Sagas dispatch commands to domain services via RabbitMQ — full delivery guarantees, retry, dead-letter.
 - **Domain-pluggable core (aspiration, partially met).** Principle V requires AppHost + AgentHost + WorkflowOrchestrator to be domain-agnostic with E-Commerce as a replaceable sample pack; today the core still carries domain-bound surfaces (ISSUES.md QUA-7, tension 5 below), so adding a domain would require core changes.
 - **Session history as a cache, not a store.** Conversation history lives in Redis with a sliding TTL; the agent is always stateless on the compute side. Store failures degrade gracefully to stateless operation — the endpoint never returns 5xx due to Redis unavailability.
@@ -210,6 +239,11 @@ Chat cost guardrails are configured via the `ChatGuardrails` section (class: `Ch
 - `TrustedProxies` — IPs or CIDRs allowed to set the caller through `X-Forwarded-For`. Empty by default, which means none, not even loopback.
 
 Every key is validated at startup (`ChatGuardrailOptionsValidator`, `ValidateOnStart`). A value ≤ 0 or a malformed proxy stops AgentHost, and every offending key is named. Env-var forms: `ChatGuardrails__<Key>`, `ChatGuardrails__TrustedProxies__0`.
+
+Caller authentication is configured via two sections (feature 025; contract in `specs/025-authn-approver-identity/contracts/authentication-settings.md`). Both are validated at startup (`CallerAuthenticationOptionsValidator`, `ValidateOnStart`): AgentHost refuses to start and names every offending key, and no setting turns authentication off.
+- `Authentication:Schemes:Bearer` (bound by JwtBearer itself) — configure exactly one mode. Production: `Authority` (an absolute `https` URL unless `RequireHttpsMetadata` is `false`) plus at least one `ValidAudiences`. Local: `ValidAudiences`, `ValidIssuer` and `SigningKeys`, as `dotnet user-jwts` writes them (key in user secrets, issuer and audience committed). Setting both `Authority` and `SigningKeys` is refused. Env forms: `Authentication__Schemes__Bearer__Authority`, `__ValidAudiences__0`, `__ValidIssuer`. `MapInboundClaims` and `IncludeErrorDetails` are set in code, so values here have no effect.
+- `CallerAuthentication` — all optional: `SubjectClaimType` (`sub`; **set `oid` on Entra**, whose `sub` differs per client application, and take the same care with any issuer issuing pairwise subjects), `NameClaimType` (`name`; Development `unique_name`), `RoleClaimType` (`roles`; Development `role`), `ChatRole` (`NexusOps.Chat`), `ApproverRole` (`NexusOps.Approver`). A blank or `<…>` value is refused. Env form: `CallerAuthentication__<Key>`.
+- Live evaluation reads its token from `AGENTHOST_BEARER_TOKEN` (no command-line flag); without it, it prints `SKIPPED` and exits `0`, and a `401`/`403` on the first chat exits `1`.
 
 ## CI/CD
 

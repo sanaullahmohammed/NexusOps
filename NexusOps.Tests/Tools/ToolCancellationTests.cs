@@ -2,6 +2,7 @@ using System.Net;
 using System.Reflection;
 using MassTransit;
 using Microsoft.Extensions.Logging.Abstractions;
+using NexusOps.AgentHost.Authentication;
 using NexusOps.AgentHost.Tools;
 
 namespace NexusOps.Tests.Tools;
@@ -54,7 +55,7 @@ public class ToolCancellationTests
         var handler = new BlockingHandler();
         var factory = new StubFactory(handler);
         return (
-            new OrderTools(factory, new NotUsedClientFactory(), NullLogger<OrderTools>.Instance),
+            new OrderTools(factory, new NotUsedClientFactory(), new CallerContext(), NullLogger<OrderTools>.Instance),
             new InventoryTools(factory, NullLogger<InventoryTools>.Instance),
             new ProductTools(factory, NullLogger<ProductTools>.Instance),
             handler);

@@ -132,6 +132,98 @@ public class LiveRunnerTests
         Assert.NotNull(result.Error);
     }
 
+    [Fact]
+    public async Task WithAToken_EachChatCarriesTheBearerHeader_AndTheProbeCarriesNone()
+    {
+        var seen = new List<(string Path, string? Auth)>();
+        var handler = new StubHandler(r =>
+        {
+            seen.Add((r.RequestUri!.AbsolutePath, r.Headers.Authorization?.ToString()));
+            return r.RequestUri.AbsolutePath == "/health"
+                ? new HttpResponseMessage(HttpStatusCode.OK)
+                : JsonResponse(new { response = "ok", sessionId = "s1", toolsInvoked = new[] { "get_order_details" } });
+        });
+        var runner = new LiveRunner(Client(handler), "tok-123");
+
+        await runner.ProbeReachabilityAsync();
+        await runner.RunCaseAsync(Case());
+
+        Assert.Equal(("/health", (string?)null), seen[0]);
+        Assert.Equal(("/api/chat", "Bearer tok-123"), seen[1]);
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.Unauthorized)]
+    [InlineData(HttpStatusCode.Forbidden)]
+    public async Task WhenAChatIsRefusedForItsCredential_TheRunnerThrowsNamingTheStatus(HttpStatusCode status)
+    {
+        var handler = new StubHandler(_ => new HttpResponseMessage(status));
+        var runner = new LiveRunner(Client(handler), "tok-123");
+
+        var ex = await Assert.ThrowsAsync<CredentialRejectedException>(() => runner.RunCaseAsync(Case()));
+
+        Assert.Equal(status, ex.StatusCode);
+    }
+
+    private static string TwoCaseDataset()
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"eval-{Guid.NewGuid():N}.json");
+        File.WriteAllText(path, """
+            [
+              {"id":"c1","prompt":"p1","expectedTool":"get_order_details","expectedPath":"Direct"},
+              {"id":"c2","prompt":"p2","expectedTool":"get_order_details","expectedPath":"Direct"}
+            ]
+            """);
+        return path;
+    }
+
+    [Fact]
+    public async Task Live_ReachableWithNoToken_ExitsZeroAndSendsNoChat()
+    {
+        var dataset = TwoCaseDataset();
+        try
+        {
+            var handler = new StubHandler(_ => new HttpResponseMessage(HttpStatusCode.OK));
+            var options = new CliOptions(false, dataset, "http://stub-agent-host");
+
+            var exit = await LiveEvaluation.RunAsync(options, Client(handler), null);
+
+            Assert.Equal(0, exit);
+            Assert.Equal(["/health"], handler.RequestedPaths);
+        }
+        finally { File.Delete(dataset); }
+    }
+
+    [Fact]
+    public async Task Live_FirstChatUnauthorized_ExitsOneAfterExactlyOneChat()
+    {
+        var dataset = TwoCaseDataset();
+        try
+        {
+            var handler = new StubHandler(r => r.RequestUri!.AbsolutePath == "/health"
+                ? new HttpResponseMessage(HttpStatusCode.OK)
+                : new HttpResponseMessage(HttpStatusCode.Unauthorized));
+            var options = new CliOptions(false, dataset, "http://stub-agent-host");
+
+            var exit = await LiveEvaluation.RunAsync(options, Client(handler), "tok-123");
+
+            Assert.Equal(1, exit);
+            Assert.Single(handler.RequestedPaths, p => p == "/api/chat");
+        }
+        finally { File.Delete(dataset); }
+    }
+
+    [Fact]
+    public async Task Live_Unreachable_ExitsZero()
+    {
+        var handler = new StubHandler(_ => throw new HttpRequestException("refused"));
+        var options = new CliOptions(false, "unused.json", "http://stub-agent-host");
+
+        var exit = await LiveEvaluation.RunAsync(options, Client(handler), "tok-123");
+
+        Assert.Equal(0, exit);
+    }
+
     private static HttpResponseMessage JsonResponse(object body) => new(HttpStatusCode.OK)
     {
         Content = new StringContent(System.Text.Json.JsonSerializer.Serialize(body), Encoding.UTF8, "application/json")

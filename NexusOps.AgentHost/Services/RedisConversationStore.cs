@@ -17,13 +17,13 @@ public sealed class RedisConversationStore(
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
-    private static string Key(string sessionId) => $"nexusops:session:v2:{sessionId}";
+    private static string Key(SessionOwner owner, string sessionId) => $"nexusops:session:v3:{owner}:{sessionId}";
 
     private TimeSpan Bound(ConversationSessionOptions o) => TimeSpan.FromMilliseconds(o.StoreTimeoutMilliseconds);
 
-    public async Task<HistoryResult> GetHistoryAsync(string sessionId, CancellationToken cancellationToken = default)
+    public async Task<HistoryResult> GetHistoryAsync(SessionOwner owner, string sessionId, CancellationToken cancellationToken = default)
     {
-        var key = Key(sessionId);
+        var key = Key(owner, sessionId);
         var bound = Bound(options.Value);
         var window = TimeSpan.FromMinutes(options.Value.SlidingExpirationMinutes);
         var clock = Stopwatch.StartNew();
@@ -74,7 +74,7 @@ public sealed class RedisConversationStore(
         }
     }
 
-    public async Task<bool> AppendTurnsAsync(string sessionId, IReadOnlyList<ConversationTurn> newTurns, ConversationSessionOptions sessionOptions, CancellationToken cancellationToken = default)
+    public async Task<bool> AppendTurnsAsync(SessionOwner owner, string sessionId, IReadOnlyList<ConversationTurn> newTurns, ConversationSessionOptions sessionOptions, CancellationToken cancellationToken = default)
     {
         if (newTurns.Count == 0)
             return true;
@@ -83,7 +83,7 @@ public sealed class RedisConversationStore(
         {
             var elements = newTurns.Select(t => JsonSerializer.Serialize(t, JsonOptions)).ToList();
             await BoundedStoreCall.RunAsync(
-                store.AppendAsync(Key(sessionId), elements, sessionOptions.MaxTurns, TimeSpan.FromMinutes(sessionOptions.SlidingExpirationMinutes)),
+                store.AppendAsync(Key(owner, sessionId), elements, sessionOptions.MaxTurns, TimeSpan.FromMinutes(sessionOptions.SlidingExpirationMinutes)),
                 Bound(sessionOptions),
                 cancellationToken);
             return true;
@@ -99,19 +99,23 @@ public sealed class RedisConversationStore(
         }
     }
 
-    public async Task DeleteSessionAsync(string sessionId, CancellationToken cancellationToken = default)
+    public async Task<bool> DeleteSessionAsync(SessionOwner owner, string sessionId, CancellationToken cancellationToken = default)
     {
         try
         {
-            await BoundedStoreCall.RunAsync(store.DeleteAsync(Key(sessionId)), Bound(options.Value), cancellationToken);
+            var removed = await BoundedStoreCall.RunAsync(store.DeleteAsync(Key(owner, sessionId)), Bound(options.Value), cancellationToken);
+            logger.LogInformation("session.ended {SessionIdPrefix} {Removed}", SessionLogToken.For(sessionId), removed);
+            return true;
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
-            // A cancelled caller is not a store fault (FR-009), and a delete is best-effort: nothing to report.
+            // A cancelled caller is not a store fault (FR-009): nothing to report, and nothing confirmed.
+            return false;
         }
         catch (Exception ex)
         {
             LogDegraded(sessionId, ex, historyLoadedBeforeFailure: false, turnCountLoaded: 0);
+            return false;
         }
     }
 

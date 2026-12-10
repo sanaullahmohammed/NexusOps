@@ -29,10 +29,29 @@ public static class ConsoleReport
         Console.WriteLine("       dotnet user-secrets set \"AzureAI:ApiKey\"         \"<your-api-key>\"    --project NexusOps.AgentHost");
         Console.WriteLine("     (or the env vars AzureAI__Endpoint, AzureAI__DeploymentName, AzureAI__ApiKey)");
         Console.WriteLine("  2. dotnet run --project NexusOps.AppHost   (or: dotnet run --project NexusOps.AgentHost)");
-        Console.WriteLine("  3. dotnet run --project NexusOps.Evaluation -- --base-url <agent-host-url>");
+        Console.WriteLine("  3. Create a chat token and export it (see the steps printed when AgentHost is up but no token is set):");
+        Console.WriteLine("       dotnet user-jwts create --project NexusOps.AgentHost --audience nexusops-agent-host --name eval --role NexusOps.Chat --valid-for 1d -o token");
+        Console.WriteLine("       export AGENTHOST_BEARER_TOKEN=<token>");
+        Console.WriteLine("  4. dotnet run --project NexusOps.Evaluation -- --base-url <agent-host-url>");
         Console.WriteLine();
         Console.WriteLine("This is not a failure — no dataset prompts were sent.");
     }
+
+    public static void WriteMissingToken(string baseUrl)
+    {
+        Console.WriteLine("SKIPPED: live evaluation needs a bearer token.");
+        Console.WriteLine($"AgentHost at {baseUrl} is reachable, but AGENTHOST_BEARER_TOKEN is not set (or is blank).");
+        Console.WriteLine();
+        Console.WriteLine("  1. dotnet user-jwts create --project NexusOps.AgentHost --audience nexusops-agent-host --name eval --role NexusOps.Chat --valid-for 1d -o token");
+        Console.WriteLine("  2. export AGENTHOST_BEARER_TOKEN=<token>");
+        Console.WriteLine();
+        Console.WriteLine("This is not a failure — no dataset prompts were sent.");
+    }
+
+    public static void WriteCredentialRejected(System.Net.HttpStatusCode status) =>
+        Console.WriteLine(status == System.Net.HttpStatusCode.Forbidden
+            ? "FAILED: AgentHost answered 403 — the bearer token lacks the NexusOps.Chat role. The run was stopped."
+            : "FAILED: AgentHost answered 401 — the bearer token was not accepted. The run was stopped.");
 
     /// <summary>A dataset case that could not even be read (e.g. a null JSON array element) —
     /// reported as a failure by position, since there is no prompt or case id to show.</summary>

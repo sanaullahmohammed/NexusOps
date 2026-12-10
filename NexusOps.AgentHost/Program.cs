@@ -8,6 +8,7 @@ using NexusOps.Contracts.Messages;
 using Scalar.AspNetCore;
 using NexusOps.AgentHost.Configuration;
 using NexusOps.AgentHost.Guardrails;
+using NexusOps.AgentHost.Authentication;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -90,14 +91,19 @@ builder.Services.AddAgentServices(builder.Configuration);
 // daily token budget in front of the billed chat endpoint. ServiceDefaults registers no custom
 // meters, so the guardrails' meter is added here.
 builder.Services.AddChatGuardrails(builder.Configuration);
+
+// Feature 025 (ISSUES.md SEC-1, SEC-2): bearer-token authentication and the two role policies. The
+// service refuses to start without a configured issuer or signing key.
+builder.Services.AddCallerAuthentication(builder.Configuration);
 builder.Services.AddOpenTelemetry().WithMetrics(metrics => metrics.AddMeter(ChatGuardrailMetrics.MeterName));
 
 var app = builder.Build();
 
 app.UseExceptionHandler();
-// Before any endpoint: forwarded-address handling must rewrite the caller's address before the
-// per-caller rate limiter partitions on it.
-app.UseChatGuardrails();
+// Before any endpoint, in the one order that matters (research D6): forwarded headers, then
+// authentication, then authorization, then the per-caller rate limiter, which partitions on the
+// authenticated caller.
+app.UseCallerPipeline();
 
 if (app.Environment.IsDevelopment())
 {

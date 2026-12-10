@@ -1,9 +1,11 @@
+using NexusOps.AgentHost.Authentication;
+
 namespace NexusOps.AgentHost.Guardrails;
 
 /// <summary>
 /// Structured log events for the chat guardrails (feature 018 FR-011), following the
 /// <c>session.*</c> naming already used in AgentHost. Never logs the prompt or a raw caller address:
-/// callers appear only as a <see cref="CallerLogToken"/>.
+/// callers appear only as a <see cref="CallerLogToken"/> (their principal's token when authenticated).
 /// </summary>
 public static partial class ChatGuardrailLog
 {
@@ -28,6 +30,7 @@ public static partial class ChatGuardrailLog
         var services = context.RequestServices;
         services.GetRequiredService<ChatGuardrailMetrics>().RecordRejection(guardrail);
         var logger = services.GetRequiredService<ILoggerFactory>().CreateLogger(Category);
-        Rejected(logger, guardrail, CallerLogToken.For(context.Connection.RemoteIpAddress));
+        var identity = services.GetService<CallerIdentityFactory>()?.FromPrincipal(context.User);
+        Rejected(logger, guardrail, CallerLogToken.For(identity, context.Connection.RemoteIpAddress));
     }
 }

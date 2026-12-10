@@ -1,4 +1,6 @@
 using Microsoft.Extensions.AI;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using NexusOps.AgentHost.Authentication;
 using NexusOps.Contracts;
 
 namespace NexusOps.AgentHost.Tools;
@@ -7,6 +9,7 @@ public static class ToolHandlerExtensions
 {
     public static IServiceCollection AddToolHandlers(this IServiceCollection services, IConfiguration config)
     {
+        services.TryAddSingleton<ICallerContext, CallerContext>();
         services.AddSingleton<OrderTools>();
         services.AddSingleton<InventoryTools>();
         services.AddSingleton<ProductTools>();

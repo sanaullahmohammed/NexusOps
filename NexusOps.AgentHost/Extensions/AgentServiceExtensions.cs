@@ -1,7 +1,9 @@
 using Azure.AI.OpenAI;
 using Microsoft.Agents.AI;
 using Microsoft.Extensions.AI;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
+using NexusOps.AgentHost.Authentication;
 using NexusOps.AgentHost.Configuration;
 using NexusOps.AgentHost.Services;
 using OpenAI.Chat;
@@ -56,6 +58,7 @@ public static class AgentServiceExtensions
             return agent;
         });
 
+        services.TryAddSingleton<ICallerContext, CallerContext>();
         services.AddSingleton<IAgentService, AgentService>();
 
         return services;

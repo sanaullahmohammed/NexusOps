@@ -15,6 +15,7 @@ namespace NexusOps.Tests.Sessions;
 /// </summary>
 public class RedisConversationStoreTests
 {
+    private static readonly SessionOwner Owner = SessionOwner.For(TestCallers.Alice);
     private static readonly IOptions<ConversationSessionOptions> StoreOptions =
         Options.Create(new ConversationSessionOptions { StoreTimeoutMilliseconds = 30000 });
 
@@ -43,7 +44,7 @@ public class RedisConversationStoreTests
     {
         var store = CreateStore(CreateCache());
 
-        var history = (await store.GetHistoryAsync("does-not-exist")).Turns;
+        var history = (await store.GetHistoryAsync(Owner, "does-not-exist")).Turns;
 
         Assert.Empty(history);
     }
@@ -53,8 +54,8 @@ public class RedisConversationStoreTests
     {
         var store = CreateStore(CreateCache());
 
-        await store.AppendTurnsAsync("s1", [Turn("first"), Turn("second", "assistant")], Options_());
-        var history = (await store.GetHistoryAsync("s1")).Turns;
+        await store.AppendTurnsAsync(Owner, "s1", [Turn("first"), Turn("second", "assistant")], Options_());
+        var history = (await store.GetHistoryAsync(Owner, "s1")).Turns;
 
         Assert.Collection(history,
             t => { Assert.Equal("user", t.Role); Assert.Equal("first", t.Content); },
@@ -69,10 +70,10 @@ public class RedisConversationStoreTests
 
         for (var i = 1; i <= 6; i++)
         {
-            await store.AppendTurnsAsync("s1", [Turn($"turn-{i}")], options);
+            await store.AppendTurnsAsync(Owner, "s1", [Turn($"turn-{i}")], options);
         }
 
-        var history = (await store.GetHistoryAsync("s1")).Turns;
+        var history = (await store.GetHistoryAsync(Owner, "s1")).Turns;
 
         Assert.Equal(4, history.Count);
         Assert.Equal(["turn-3", "turn-4", "turn-5", "turn-6"], history.Select(t => t.Content));
@@ -84,12 +85,12 @@ public class RedisConversationStoreTests
         var store = CreateStore(CreateCache());
         var options = Options_(maxTurns: 3);
 
-        await store.AppendTurnsAsync(
+        await store.AppendTurnsAsync(Owner, 
             "s1",
             [Turn("a"), Turn("b"), Turn("c"), Turn("d"), Turn("e")],
             options);
 
-        var history = (await store.GetHistoryAsync("s1")).Turns;
+        var history = (await store.GetHistoryAsync(Owner, "s1")).Turns;
 
         Assert.Equal(3, history.Count);
         Assert.Equal(["c", "d", "e"], history.Select(t => t.Content));
@@ -101,9 +102,9 @@ public class RedisConversationStoreTests
         var store = CreateStore(CreateCache());
         var options = Options_(maxTurns: 3);
 
-        await store.AppendTurnsAsync("s1", [Turn("a"), Turn("b"), Turn("c")], options);
+        await store.AppendTurnsAsync(Owner, "s1", [Turn("a"), Turn("b"), Turn("c")], options);
 
-        var history = (await store.GetHistoryAsync("s1")).Turns;
+        var history = (await store.GetHistoryAsync(Owner, "s1")).Turns;
 
         Assert.Equal(["a", "b", "c"], history.Select(t => t.Content));
     }
@@ -113,22 +114,22 @@ public class RedisConversationStoreTests
     {
         var store = CreateStore(CreateCache());
 
-        await store.AppendTurnsAsync("s1", [Turn("belongs to s1")], Options_());
-        await store.AppendTurnsAsync("s2", [Turn("belongs to s2")], Options_());
+        await store.AppendTurnsAsync(Owner, "s1", [Turn("belongs to s1")], Options_());
+        await store.AppendTurnsAsync(Owner, "s2", [Turn("belongs to s2")], Options_());
 
-        Assert.Equal("belongs to s1", (await store.GetHistoryAsync("s1")).Turns.Single().Content);
-        Assert.Equal("belongs to s2", (await store.GetHistoryAsync("s2")).Turns.Single().Content);
+        Assert.Equal("belongs to s1", (await store.GetHistoryAsync(Owner, "s1")).Turns.Single().Content);
+        Assert.Equal("belongs to s2", (await store.GetHistoryAsync(Owner, "s2")).Turns.Single().Content);
     }
 
     [Fact]
     public async Task DeleteSession_RemovesHistory()
     {
         var store = CreateStore(CreateCache());
-        await store.AppendTurnsAsync("s1", [Turn("a")], Options_());
+        await store.AppendTurnsAsync(Owner, "s1", [Turn("a")], Options_());
 
-        await store.DeleteSessionAsync("s1");
+        Assert.True(await store.DeleteSessionAsync(Owner, "s1"));
 
-        Assert.Empty((await store.GetHistoryAsync("s1")).Turns);
+        Assert.Empty((await store.GetHistoryAsync(Owner, "s1")).Turns);
     }
 
     [Fact]
@@ -136,7 +137,7 @@ public class RedisConversationStoreTests
     {
         var store = CreateStore(Failing());
 
-        var history = (await store.GetHistoryAsync("s1")).Turns;
+        var history = (await store.GetHistoryAsync(Owner, "s1")).Turns;
 
         Assert.NotNull(history);
     }
@@ -146,7 +147,7 @@ public class RedisConversationStoreTests
     {
         var store = CreateStore(Failing());
 
-        await store.AppendTurnsAsync("s1", [Turn("a")], Options_());
+        await store.AppendTurnsAsync(Owner, "s1", [Turn("a")], Options_());
     }
 
     // ---- 003 FR-009: a miss and an outage must be distinguishable ----
@@ -156,7 +157,7 @@ public class RedisConversationStoreTests
     {
         var store = CreateStore(CreateCache());
 
-        var result = await store.GetHistoryAsync("does-not-exist");
+        var result = await store.GetHistoryAsync(Owner, "does-not-exist");
 
         Assert.Equal(HistoryOutcome.Missing, result.Outcome);
     }
@@ -165,9 +166,9 @@ public class RedisConversationStoreTests
     public async Task GetHistory_ForKnownSession_ReportsFound()
     {
         var store = CreateStore(CreateCache());
-        await store.AppendTurnsAsync("s1", [Turn("a")], Options_());
+        await store.AppendTurnsAsync(Owner, "s1", [Turn("a")], Options_());
 
-        var result = await store.GetHistoryAsync("s1");
+        var result = await store.GetHistoryAsync(Owner, "s1");
 
         Assert.Equal(HistoryOutcome.Found, result.Outcome);
     }
@@ -177,7 +178,7 @@ public class RedisConversationStoreTests
     {
         var store = CreateStore(Failing());
 
-        var result = await store.GetHistoryAsync("s1");
+        var result = await store.GetHistoryAsync(Owner, "s1");
 
         // The whole of finding 12: an unreachable store must not look like an absent session,
         // or every request during an outage mints a new one.
@@ -191,21 +192,21 @@ public class RedisConversationStoreTests
         var list = CreateCache();
         var store = CreateStore(list);
 
-        Assert.True(await store.AppendTurnsAsync("s1", [], Options_()));
+        Assert.True(await store.AppendTurnsAsync(Owner, "s1", [], Options_()));
 
         Assert.Equal(0, list.CallCount(SessionListOp.Append));
-        Assert.Equal(HistoryOutcome.Missing, (await store.GetHistoryAsync("s1")).Outcome);
+        Assert.Equal(HistoryOutcome.Missing, (await store.GetHistoryAsync(Owner, "s1")).Outcome);
     }
 
     [Fact]
-    public async Task Keys_UseTheV2Prefix()
+    public async Task Keys_UseTheV3OwnerPrefix()
     {
         var list = CreateCache();
         var store = CreateStore(list);
 
-        await store.AppendTurnsAsync("abc", [Turn("a")], Options_());
+        await store.AppendTurnsAsync(Owner, "abc", [Turn("a")], Options_());
 
-        Assert.Equal(["nexusops:session:v2:abc"], list.Calls.Select(c => c.Key).Distinct());
+        Assert.Equal([$"nexusops:session:v3:{Owner}:abc"], list.Calls.Select(c => c.Key).Distinct());
     }
 
     [Fact]
@@ -215,9 +216,9 @@ public class RedisConversationStoreTests
         var store = CreateStore(list);
         var turn = new ConversationTurn("user", "hello", new DateTimeOffset(2026, 12, 8, 18, 0, 0, TimeSpan.Zero));
 
-        await store.AppendTurnsAsync("abc", [turn], Options_());
+        await store.AppendTurnsAsync(Owner, "abc", [turn], Options_());
 
-        var element = Assert.Single(list.ElementsOf("nexusops:session:v2:abc"));
+        var element = Assert.Single(list.ElementsOf($"nexusops:session:v3:{Owner}:abc"));
         using var doc = JsonDocument.Parse(element);
         Assert.Equal(["role", "content", "timestamp"], doc.RootElement.EnumerateObject().Select(p => p.Name));
         Assert.Equal("user", doc.RootElement.GetProperty("role").GetString());
@@ -229,12 +230,12 @@ public class RedisConversationStoreTests
     {
         var list = CreateCache();
         var store = CreateStore(list);
-        await store.AppendTurnsAsync("abc", [Turn("a")], Options_());
+        await store.AppendTurnsAsync(Owner, "abc", [Turn("a")], Options_());
 
-        await store.GetHistoryAsync("abc");
+        await store.GetHistoryAsync(Owner, "abc");
 
         Assert.Equal(1, list.CallCount(SessionListOp.Refresh));
-        Assert.Equal(TimeSpan.FromMinutes(30), list.TtlOf("nexusops:session:v2:abc"));
+        Assert.Equal(TimeSpan.FromMinutes(30), list.TtlOf($"nexusops:session:v3:{Owner}:abc"));
     }
 
     // ---- 021 FR-009: the degraded log tells the causes apart ----
@@ -268,10 +269,10 @@ public class RedisConversationStoreTests
         var list = new InMemorySessionListStore();
         var logs = new CapturingLoggerProvider();
         var store = new RedisConversationStore(list, StoreOptions, new Logger<RedisConversationStore>(logs));
-        await store.AppendTurnsAsync("s1", [Turn("SECRET-CONTENT")], Options_());
+        await store.AppendTurnsAsync(Owner, "s1", [Turn("SECRET-CONTENT")], Options_());
         list.FailOn(SessionListOp.Read, Fault(kind));
 
-        var result = await store.GetHistoryAsync("s1");
+        var result = await store.GetHistoryAsync(Owner, "s1");
 
         Assert.Equal(HistoryOutcome.Unavailable, result.Outcome);
         AssertLogged(logs, "s1", category);
@@ -286,7 +287,7 @@ public class RedisConversationStoreTests
         var store = new RedisConversationStore(list, StoreOptions, new Logger<RedisConversationStore>(logs));
         list.FailOn(SessionListOp.Append, Fault(kind));
 
-        var confirmed = await store.AppendTurnsAsync("s1", [Turn("SECRET-CONTENT")], Options_());
+        var confirmed = await store.AppendTurnsAsync(Owner, "s1", [Turn("SECRET-CONTENT")], Options_());
 
         Assert.False(confirmed);
         AssertLogged(logs, "s1", category);

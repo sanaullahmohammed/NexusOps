@@ -1,3 +1,4 @@
+using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
 using Microsoft.AspNetCore.Builder;
@@ -7,9 +8,12 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using NexusOps.AgentHost.Authentication;
 using NexusOps.AgentHost.Endpoints;
 using NexusOps.AgentHost.Guardrails;
 using NexusOps.AgentHost.Services;
+using NexusOps.Contracts.Identity;
+using NexusOps.Tests.AgentHost.Authentication;
 
 namespace NexusOps.Tests.AgentHost.ChatGuardrails;
 
@@ -49,6 +53,9 @@ public sealed class ChatGuardrailTestHost : IAsyncDisposable
         // Hermetic: no appsettings or environment variables, only the test's settings. The URL is
         // set after clearing, since clearing would otherwise drop it and every host would bind 5000.
         builder.Configuration.Sources.Clear();
+        // Feature 025: the real bearer handler, with the same in-memory settings user-jwts would
+        // write. The test's own settings come after, so they can override these.
+        builder.Configuration.AddInMemoryCollection(TestJwt.Settings());
         builder.Configuration.AddInMemoryCollection(settings ?? new Dictionary<string, string?>());
         builder.WebHost.UseSetting("urls", "http://127.0.0.1:0");
         builder.Logging.ClearProviders();
@@ -64,12 +71,14 @@ public sealed class ChatGuardrailTestHost : IAsyncDisposable
         builder.Services.AddSingleton<ITokenTallyStore>(tally);
         builder.Services.AddSingleton<TimeProvider>(clock);
         builder.Services.AddChatGuardrails(builder.Configuration);
+        builder.Services.AddCallerAuthentication(builder.Configuration);
         services?.Invoke(builder.Services);
 
         var app = builder.Build();
-        app.UseChatGuardrails();
+        app.UseCallerPipeline();
         app.MapChatEndpoints();
         app.MapGet("/ping", () => "pong");
+        app.MapGet("/address", (HttpContext context) => context.Connection.RemoteIpAddress?.ToString());
         await app.StartAsync();
 
         var address = app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.First();
@@ -77,7 +86,15 @@ public sealed class ChatGuardrailTestHost : IAsyncDisposable
         return new ChatGuardrailTestHost(app, agent, tally, clock, http);
     }
 
-    public Task<HttpResponseMessage> PostChatAsync(string prompt = "hello", string? forwardedFor = null, string? sessionId = null)
+    /// <summary>
+    /// The credential sent when a test passes none: <see cref="TestCallers.Alice"/> with the chat role
+    /// only. <see cref="TestCredential.None"/> sends no header.
+    /// </summary>
+    public static TestCredential DefaultCredential { get; } =
+        TestCredential.Bearer(TestJwt.Token(TestCallers.Alice, Roles.Chat));
+
+    /// <summary>Posts a chat. A null <paramref name="credential"/> sends <see cref="DefaultCredential"/>.</summary>
+    public Task<HttpResponseMessage> PostChatAsync(string prompt = "hello", string? forwardedFor = null, string? sessionId = null, TestCredential? credential = null)
     {
         var request = new HttpRequestMessage(HttpMethod.Post, "/api/chat")
         {
@@ -87,7 +104,27 @@ public sealed class ChatGuardrailTestHost : IAsyncDisposable
         {
             request.Headers.Add("X-Forwarded-For", forwardedFor);
         }
+        Authorize(request, credential);
         return Http.SendAsync(request);
+    }
+
+    /// <summary>
+    /// Sends any request, for routes other than the chat post (US4's <c>DELETE</c>). A null
+    /// <paramref name="credential"/> sends <see cref="DefaultCredential"/>.
+    /// </summary>
+    public Task<HttpResponseMessage> SendAsync(HttpMethod method, string path, TestCredential? credential = null)
+    {
+        var request = new HttpRequestMessage(method, path);
+        Authorize(request, credential);
+        return Http.SendAsync(request);
+    }
+
+    private static void Authorize(HttpRequestMessage request, TestCredential? credential)
+    {
+        if ((credential ?? DefaultCredential).Token is { } token)
+        {
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        }
     }
 
     public static async Task<JsonElement> ReadJsonAsync(HttpResponseMessage response) =>
@@ -111,6 +148,14 @@ public sealed class FakeChatAgentService : IAgentService
 
     public int CallCount => Volatile.Read(ref _callCount);
 
+    private readonly List<CallerIdentity> _callers = [];
+
+    /// <summary>The caller of each call, in arrival order.</summary>
+    public IReadOnlyList<CallerIdentity> Callers
+    {
+        get { lock (_callers) { return [.. _callers]; } }
+    }
+
     /// <summary>Calls that have entered <see cref="SendAsync"/> and are waiting at the gate.</summary>
     public int Waiting => Volatile.Read(ref _waiting);
     private int _waiting;
@@ -124,8 +169,9 @@ public sealed class FakeChatAgentService : IAgentService
     public void Release() => _gate?.TrySetResult();
 
     public async Task<(string Response, string SessionId, IReadOnlyList<string> ToolsInvoked)> SendAsync(
-        string prompt, string? sessionId, CancellationToken cancellationToken = default)
+        string prompt, string? sessionId, CallerIdentity caller, CancellationToken cancellationToken = default)
     {
+        lock (_callers) { _callers.Add(caller); }
         Interlocked.Increment(ref _callCount);
         var gate = _gate;
         if (gate is not null)

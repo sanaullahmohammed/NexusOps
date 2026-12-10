@@ -219,6 +219,15 @@ namespace NexusOps.WorkflowOrchestrator.OrderAction.Migrations
                     b.Property<DateTimeOffset?>("DecidedAt")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<string>("DecidedByIssuer")
+                        .HasColumnType("text");
+
+                    b.Property<string>("DecidedByName")
+                        .HasColumnType("text");
+
+                    b.Property<string>("DecidedBySubject")
+                        .HasColumnType("text");
+
                     b.Property<string>("ExecutionOutcome")
                         .HasColumnType("text");
 
@@ -240,6 +249,15 @@ namespace NexusOps.WorkflowOrchestrator.OrderAction.Migrations
 
                     b.Property<DateTimeOffset>("RequestedAt")
                         .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("RequestedByIssuer")
+                        .HasColumnType("text");
+
+                    b.Property<string>("RequestedByName")
+                        .HasColumnType("text");
+
+                    b.Property<string>("RequestedBySubject")
+                        .HasColumnType("text");
 
                     b.Property<uint>("RowVersion")
                         .IsConcurrencyToken()

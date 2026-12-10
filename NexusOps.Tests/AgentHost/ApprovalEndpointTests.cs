@@ -1,0 +1,157 @@
+using System.Net;
+using System.Net.Http.Json;
+using System.Text;
+using System.Text.Json;
+using NexusOps.AgentHost.Authentication;
+using Microsoft.Extensions.Logging;
+using NexusOps.Contracts.Dtos;
+using NexusOps.Contracts.Messages;
+using NexusOps.Tests.AgentHost.Authentication;
+using NexusOps.Tests.AgentHost.ChatGuardrails;
+
+namespace NexusOps.Tests.AgentHost;
+
+/// <summary>
+/// Feature 025 FR-007 and research D12: the decider is the token's caller and nothing else, the two
+/// new refusals map to 403 and 409 problem details, and each refusal is logged without a name.
+/// </summary>
+public sealed class ApprovalEndpointTests
+{
+    private static OrderActionDecisionResult Result(Guid id, OrderActionDecisionOutcome outcome, OrderActionExecutionOutcome? execution = null) =>
+        new(id, outcome, execution, outcome.ToString());
+
+    private static TestCredential BobToken => TestCredential.Bearer(TestJwt.Token(TestCallers.Bob, TestJwt.Roles.Approver));
+
+    [Fact]
+    public async Task Approve_SendsTheTokensCallerAsDecidedBy_IgnoringBodyAndQuery()
+    {
+        await using var host = await ApprovalTestHost.StartAsync(approve: m => Result(m.ApprovalReference, OrderActionDecisionOutcome.Approved, OrderActionExecutionOutcome.Executed));
+        var id = Guid.NewGuid();
+        var forged = new StringContent("""{"decidedBy":{"issuer":"x","subject":"mallory","displayName":"mallory"}}""", Encoding.UTF8, "application/json");
+
+        var response = await host.PostAsync("approve", id, BobToken, query: "?decidedBy=mallory", body: forged);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var received = Assert.Single(host.Approvals);
+        Assert.Equal(id, received.ApprovalReference);
+        Assert.Equal(TestCallers.Bob.Issuer, received.DecidedBy!.Issuer);
+        Assert.Equal("bob", received.DecidedBy.Subject);
+        Assert.Equal("bob", received.DecidedBy.DisplayName);
+    }
+
+    [Fact]
+    public async Task Reject_SendsTheTokensCallerAsDecidedBy_IgnoringBodyAndQuery()
+    {
+        await using var host = await ApprovalTestHost.StartAsync(reject: m => Result(m.ApprovalReference, OrderActionDecisionOutcome.Rejected));
+        var forged = new StringContent("""{"decidedBy":{"issuer":"x","subject":"mallory","displayName":"mallory"}}""", Encoding.UTF8, "application/json");
+
+        var response = await host.PostAsync("reject", Guid.NewGuid(), BobToken, query: "?decidedBy=mallory&reason=no", body: forged);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var received = Assert.Single(host.Rejections);
+        Assert.Equal("no", received.Reason);
+        Assert.Equal(TestCallers.Bob.Issuer, received.DecidedBy!.Issuer);
+        Assert.Equal("bob", received.DecidedBy.Subject);
+        Assert.Equal("bob", received.DecidedBy.DisplayName);
+    }
+
+    [Theory]
+    [InlineData(OrderActionDecisionOutcome.Approved)]
+    [InlineData(OrderActionDecisionOutcome.AlreadyDecided)]
+    [InlineData(OrderActionDecisionOutcome.NotFound)]
+    [InlineData(OrderActionDecisionOutcome.Rejected)]
+    public async Task OrdinaryOutcomes_Answer200_WithTheBodyUnchanged(OrderActionDecisionOutcome outcome)
+    {
+        await using var host = await ApprovalTestHost.StartAsync(approve: m => Result(m.ApprovalReference, outcome));
+        var id = Guid.NewGuid();
+
+        var response = await host.PostAsync("approve", id, BobToken);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var body = await response.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal(id, body.GetProperty("approvalReference").GetGuid());
+        // The enum travels as its number, as it always has: the body is unchanged.
+        Assert.Equal((int)outcome, body.GetProperty("decisionStatus").GetInt32());
+    }
+
+    [Fact]
+    public async Task SelfApprovalRefused_Answers403_WithTheContractsProblemDetails()
+    {
+        await using var host = await ApprovalTestHost.StartAsync(approve: m => Result(m.ApprovalReference, OrderActionDecisionOutcome.SelfApprovalRefused));
+        var id = Guid.NewGuid();
+
+        var response = await host.PostAsync("approve", id, BobToken);
+
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+        var problem = await response.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal("https://tools.ietf.org/html/rfc9110#section-15.5.4", problem.GetProperty("type").GetString());
+        Assert.Equal("An approver may not approve their own request.", problem.GetProperty("title").GetString());
+        Assert.Equal(403, problem.GetProperty("status").GetInt32());
+        Assert.Equal("This action was requested by the same caller. Another approver must decide it; it is still pending.", problem.GetProperty("detail").GetString());
+        Assert.Equal("SelfApprovalRefused", problem.GetProperty("outcome").GetString());
+        Assert.Equal(id.ToString(), problem.GetProperty("approvalReference").GetString());
+    }
+
+    [Fact]
+    public async Task RequesterUnknown_Answers409_WithTheContractsProblemDetails()
+    {
+        await using var host = await ApprovalTestHost.StartAsync(approve: m => Result(m.ApprovalReference, OrderActionDecisionOutcome.RequesterUnknown));
+        var id = Guid.NewGuid();
+
+        var response = await host.PostAsync("approve", id, BobToken);
+
+        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+        var problem = await response.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal("https://tools.ietf.org/html/rfc9110#section-15.5.10", problem.GetProperty("type").GetString());
+        Assert.Equal("This action has no recorded requester.", problem.GetProperty("title").GetString());
+        Assert.Equal(409, problem.GetProperty("status").GetInt32());
+        Assert.Equal("It was requested before requesters were recorded, so separation of duties cannot be checked. Reject it, and request it again.", problem.GetProperty("detail").GetString());
+        Assert.Equal("RequesterUnknown", problem.GetProperty("outcome").GetString());
+        Assert.Equal(id.ToString(), problem.GetProperty("approvalReference").GetString());
+    }
+
+    [Theory]
+    [InlineData(OrderActionDecisionOutcome.SelfApprovalRefused)]
+    [InlineData(OrderActionDecisionOutcome.RequesterUnknown)]
+    public async Task EachRefusal_LogsApprovalRefused_WithTheCallerTokenAndNoName(OrderActionDecisionOutcome outcome)
+    {
+        var logs = new CapturingLoggerProvider();
+        await using var host = await ApprovalTestHost.StartAsync(
+            approve: m => Result(m.ApprovalReference, outcome),
+            logging: b => b.AddProvider(logs));
+        var id = Guid.NewGuid();
+
+        await host.PostAsync("approve", id, BobToken);
+
+        var entry = Assert.Single(logs.Named("approval.refused"));
+        Assert.Equal("NexusOps.AgentHost.Approvals", entry.Category);
+        var expectedToken = PrincipalLogToken.For(TestCallers.Bob);
+        Assert.Equal($"approval.refused {outcome} {expectedToken} {id}", entry.Message);
+        Assert.Equal(outcome.ToString(), entry.State.Single(p => p.Key == "Outcome").Value?.ToString());
+        Assert.Equal(expectedToken, entry.State.Single(p => p.Key == "CallerToken").Value?.ToString());
+
+        foreach (var e in logs.Entries)
+        {
+            Assert.DoesNotContain("bob", e.Message, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain("dotnet-user-jwts", e.Message, StringComparison.OrdinalIgnoreCase);
+            foreach (var pair in e.State)
+            {
+                Assert.DoesNotContain("bob", pair.Value?.ToString() ?? "", StringComparison.OrdinalIgnoreCase);
+                Assert.DoesNotContain("dotnet-user-jwts", pair.Value?.ToString() ?? "", StringComparison.OrdinalIgnoreCase);
+            }
+        }
+    }
+
+    [Fact]
+    public async Task OrdinaryOutcomes_DoNotLogApprovalRefused()
+    {
+        var logs = new CapturingLoggerProvider();
+        await using var host = await ApprovalTestHost.StartAsync(
+            approve: m => Result(m.ApprovalReference, OrderActionDecisionOutcome.Approved),
+            logging: b => b.AddProvider(logs));
+
+        await host.PostAsync("approve", Guid.NewGuid(), BobToken);
+
+        Assert.Empty(logs.Named("approval.refused"));
+    }
+}

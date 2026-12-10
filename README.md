@@ -195,6 +195,17 @@ override them with user secrets or environment variables):
 
 Do not add `ApiKey` to that file.
 
+#### Local identity for the API
+
+AgentHost's chat, session-ending and approval endpoints need a bearer token (see [Caller authentication](#caller-authentication)), and AgentHost **refuses to start** until it can validate one, naming `Authentication:Schemes:Bearer` and printing the command below (same behaviour as the Azure AI settings above). Create a token once per developer; the first run also creates the signing key:
+
+```bash
+dotnet user-jwts create --project NexusOps.AgentHost --audience nexusops-agent-host \
+  --name alice --role NexusOps.Chat --role NexusOps.Approver --valid-for 1d -o token
+```
+
+The signing key goes to AgentHost's user secrets, beside the Azure AI key. The issuer (`dotnet-user-jwts`) and audience (`nexusops-agent-host`) are committed in `appsettings.Development.json`, which is committed in `user-jwts`' own serialisation, so `git status` stays clean afterwards. Don't reformat that file. Tokens last one day; repeat the command for a new one. To try separation of duties, mint a second token under another `--name`.
+
 ### 3. Run the application
 
 ```bash
@@ -210,17 +221,48 @@ The Aspire developer dashboard launches automatically and provides distributed t
 ### 5. Send a query
 
 ```bash
+# TOKEN comes from step 2 (dotnet user-jwts create ... -o token)
 # New session — server mints a sessionId
 curl -X POST http://localhost:<port>/api/chat \
+  -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json" \
   -d '{"prompt": "Show me all delayed orders"}'
 # Response: { "response": "...", "sessionId": "<guid>", "toolsInvoked": ["investigate_order_anomaly"] }
 
 # Continue the conversation
 curl -X POST http://localhost:<port>/api/chat \
+  -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json" \
   -d '{"prompt": "What is the status of the second one?", "sessionId": "<guid>"}'
 ```
+
+A request without a valid token gets `401` (and a token without the endpoint's role gets `403`); see [Caller authentication](#caller-authentication).
+
+### Caller authentication
+
+`POST /api/chat`, `DELETE /api/chat/sessions/{sessionId}` and the two approval endpoints need a bearer token. `/health`, and in Development `/alive`, `/openapi/v1.json` and `/scalar`, stay anonymous. Chat and session ending need the `NexusOps.Chat` role; approving and rejecting need `NexusOps.Approver`. Every refused credential (missing, malformed, expired, wrongly signed, wrong issuer or audience, no subject claim) gets the same `401` with `WWW-Authenticate: Bearer` and an empty body, so a caller cannot learn why. The refusal happens before the rate limiter, the model and the bus. No setting turns authentication off.
+
+Configure exactly one mode under `Authentication:Schemes:Bearer`. Env-var forms are `Authentication__Schemes__Bearer__<Key>`, for example `__Authority` and `__ValidAudiences__0`.
+
+| Setting | Mode | Meaning |
+|---|---|---|
+| `Authority` | production | The OIDC issuer's base URL, which must be `https` unless `RequireHttpsMetadata` is `false` |
+| `ValidAudiences` | both | At least one; tokens whose `aud` matches none are refused |
+| `ValidIssuer` / `SigningKeys` | local | Written by `dotnet user-jwts`; the key goes to user secrets, never to a tracked file |
+
+`CallerAuthentication` holds this service's own settings. Every key is optional. Env-var form is `CallerAuthentication__<Key>`.
+
+| Setting | Default | Development | Meaning |
+|---|---|---|---|
+| `SubjectClaimType` | `sub` | `sub` | The claim holding the caller's stable identifier, matched together with `iss` |
+| `NameClaimType` | `name` | `unique_name` | A display name, recorded for audit and never compared |
+| `RoleClaimType` | `roles` | `role` | The claim holding role names |
+| `ChatRole` | `NexusOps.Chat` | same | Permits chatting and ending one's own session |
+| `ApproverRole` | `NexusOps.Approver` | same | Permits approving and rejecting |
+
+On **Entra ID**, set `CallerAuthentication:SubjectClaimType` to `oid`: Entra's `sub` differs per client application, so the same person would look like several callers. Use the same care with any issuer that issues pairwise subjects.
+
+Both sections are validated at startup, and AgentHost stops with every failure named: no audience, neither or both of `Authority` and `SigningKeys`, a non-`https` `Authority`, a malformed signing key, an issuer mismatch, or a blank `CallerAuthentication` key. Values are never echoed.
 
 ### Conversation sessions
 
@@ -234,10 +276,12 @@ curl -X POST http://localhost:<port>/api/chat \
 
 Notes:
 
+- **Session ownership.** A session belongs to the caller that started it (history is stored under `nexusops:session:v3:<owner>:<id>`). Presenting another caller's `sessionId` reads as a missing session: a new `sessionId` is minted and returned, with no history, and the owner's session is untouched.
+- **Ending a session.** `DELETE /api/chat/sessions/{sessionId}` (role `NexusOps.Chat`, not subject to the chat guardrails) deletes the caller's own session. `204` once the store confirms, which includes an identifier that never existed, has expired or belongs to someone else; only the caller's own session is ever deleted. `400` when `sessionId` is not a canonical hyphenated GUID (the store is not touched). `503` ProblemDetails when the store fails or times out, so the deletion is unconfirmed; retrying is safe. A turn already in flight may save after the deletion and recreate the session with only that turn.
 - **Overlapping turns.** Two turns on one session at the same time are both kept. Each save is one atomic append that also trims to `MaxTurns` and restarts the window, and one save's messages stay together and in order.
 - **A stalled store.** The bound applies per store call, and nothing is retried. A chat on an existing session waits on the store at most twice, once to read and once to save, so a stalled store adds at most two bounds to it. If the read is cut off, the turn runs statelessly and keeps its `sessionId`.
 - **Unconfirmed saves.** A save cut off by the bound may still land, because the Redis client cannot cancel a command once it has queued it. It is logged as `session.degraded` and reported unconfirmed, not lost.
-- **Sessions from before the upgrade.** History is now stored under a new key (`nexusops:session:v2:<id>`), so a session from an older version, or one whose stored data cannot be read, starts afresh under a new `sessionId`. Unreadable data is deleted on encounter; old keys expire on their own. During a rolling deploy, while old and new instances both serve, a session whose requests alternate between versions starts afresh at each switch.
+- **Sessions from before the upgrade.** History is now stored under an owner-scoped key (`nexusops:session:v3:<owner>:<id>`, since feature 025; `nexusops:session:v2:<id>` before it), so a session from an older version, or one whose stored data cannot be read, starts afresh under a new `sessionId`. Unreadable data is deleted on encounter; old keys expire on their own. During a rolling deploy, while old and new instances both serve, a session whose requests alternate between versions starts afresh at each switch.
 - **Tuning the bound.** A healthy local round trip is under a millisecond. The default leaves room for a store on another host and for the first call after a restart, so raise it for a distant store. Below a few hundred milliseconds, healthy calls risk being cut off. Values above about 5000 add little: during a stall, the Redis client's own 5 s command timeout fails the call first.
 - **Validation.** `StoreTimeoutMilliseconds` is validated at startup. A non-integer, or a value outside 1–60000, stops AgentHost and names `Session:StoreTimeoutMilliseconds`.
 - **When the agent fails.** The `500` keeps the `sessionId`. If the store could not confirm the prompt was saved, its `detail` reads: "The prompt could not be confirmed as recorded in the session below; it may be missing from the conversation's history. Continue with this sessionId." It does not advise resending, since the save may still land.
@@ -256,11 +300,11 @@ Every `POST /api/chat` is a billed model call, so AgentHost limits how much a ca
 
 Notes:
 
-- **Caller identity.** A caller is identified by its connection address. Behind a reverse proxy, list the proxy in `TrustedProxies`, or every request shares one allowance. With the list empty, `X-Forwarded-For` is ignored from every sender, including loopback.
+- **Caller identity.** The allowance is per authenticated identity (the subject and issuer), not per address: two identities on one address have separate allowances, and one identity on two addresses shares one. `TrustedProxies` still decides which sender may set the client address through `X-Forwarded-For`. With the list empty, `X-Forwarded-For` is ignored from every sender, including loopback.
 - **Validation.** Settings are validated at startup. A value of zero or less, or a malformed proxy entry, stops AgentHost and names every offending key.
 - **Daily tally.** The tally is kept in Redis as `nexusops:chat-tokens:<yyyy-MM-dd>`, a hash with one field per AgentHost process. Each field holds that process's cumulative count, so retried writes never count twice. Each call is charged the tokens the provider reports, or an estimate when it reports none. A failed or cancelled call is charged an estimate of its input, so disconnecting mid-call does not escape the budget.
 - **Redis outages.** While Redis is unreachable, each instance keeps counting locally and still enforces the limit; nothing returns 5xx. The local count is added to Redis when it is reachable again.
-- **Scope.** `/health`, `/alive` and the approval endpoints are not limited.
+- **Scope.** `/health`, `/alive`, session ending and the approval endpoints are not limited.
 - **Observability.** Rejections are logged as `chat_guardrail.rejected` with the guardrail and a hashed caller token (never the prompt or the address), and counted by the `nexusops.chat.guardrail.rejections` metric (tag `guardrail`). `nexusops.chat.tokens` and the `nexusops.chat.tokens.today` gauge show spend on the Aspire dashboard.
 
 ---
@@ -271,7 +315,7 @@ Notes:
 
 **Curated tools over raw Swagger.** The LLM sees high-level tools like `investigate_order_anomaly` instead of `GET /orders?status=delayed`. Better tool selection, simpler prompts, safer boundaries.
 
-**Side effects require approval.** Any operation that changes real-world state (refund, cancellation) goes through the OrderActionSaga with a human approval gate. Read operations auto-execute. (The saga's terminal-outcome notification carries that same approve/reject decision as its consent, not a separate gate of its own — verified against `OrderActionSaga.cs` in `specs/010-constitution-reconciliation/`; the one terminal outcome with no prior human decision, a pre-approval validation failure, publishes no notification at all.)
+**Side effects require approval.** Any operation that changes real-world state (refund, cancellation) goes through the OrderActionSaga with a human approval gate. Read operations auto-execute. The approver must be someone other than the requester. (The saga's terminal-outcome notification carries that same approve/reject decision as its consent, not a separate gate of its own — verified against `OrderActionSaga.cs` in `specs/010-constitution-reconciliation/`; the one terminal outcome with no prior human decision, a pre-approval validation failure, publishes no notification at all.)
 
 **Saga communication over AMQP.** When sagas dispatch work to domain services, commands flow over RabbitMQ — not HTTP. Full delivery guarantees, retry, and dead-letter handling.
 
@@ -327,6 +371,16 @@ Handles operations with real-world side effects (refund, cancellation) through a
 ```
 Validating → AwaitingApproval → Executing → Completed | Rejected | Failed
 ```
+
+The requester (the authenticated caller whose chat made the request, never anything the model supplies) and the decider (the authenticated caller of `/approve` or `/reject`) are recorded on the saga. An approver may not approve their own request: that gets `403` with outcome `SelfApprovalRefused`, and the action stays pending for another approver. A requester may still reject their own action. An action requested before requesters were recorded gets `409` with outcome `RequesterUnknown` on approve; it must be rejected and requested again. A rejection never produces either refusal.
+
+**Upgrading.** Ship AgentHost and the WorkflowOrchestrator together, as the AppHost runs them. If they
+must be staggered, ship the orchestrator first. Until AgentHost catches up, every approval and rejection
+from the old AgentHost then fails safe: the decision carries no decider, so the saga refuses it and changes nothing,
+and the old AgentHost answers `500`. Shipping AgentHost first would leave an old saga that ignores
+identities, so self-approval would go unchecked until the orchestrator is upgraded. Actions still pending
+from before the upgrade have no recorded requester: approving one answers `409 RequesterUnknown`, so
+reject it and request it again.
 
 Parks in `AwaitingApproval` until a human calls `POST /api/approvals/{id}/approve` or `/reject` — a reject transitions straight to the terminal `Rejected` state, no mutation ever happens before that. On approval, `Executing` runs synchronously behind the request; it finalizes in `Completed` or `Failed` depending on the reported `OrderActionExecutionOutcome` (`Executed` / `Failed` / `FailedAndCompensated`) — that outcome, not a saga state, is what a caller actually sees. A confirmed failure partway through (e.g., cancellation's inventory leg faults after the order leg already succeeded) is compensated via a reverting call, reported as `FailedAndCompensated`; an unconfirmed timeout is left uncompensated and reported honestly as `Failed` rather than risking a worse silent inconsistency. A notification is published on every terminal outcome that follows a human decision (`Rejected`, `Completed`, `Failed`-via-execution); the one path with no prior decision — a pre-approval validation failure landing in `Failed` — publishes none.
 
@@ -390,7 +444,14 @@ This is the command CI runs on every push and pull request — it requires no ne
 Azure AI credentials, so it can never be broken by their absence.
 
 **Live evaluation** — requires a running `NexusOps.AgentHost` with valid Azure AI credentials
-configured (see [Configure Azure AI Foundry credentials](#2-configure-azure-ai-foundry-credentials)):
+configured (see [Configure Azure AI Foundry credentials](#2-configure-azure-ai-foundry-credentials))
+and a bearer token with the `NexusOps.Chat` role, read from the `AGENTHOST_BEARER_TOKEN` environment
+variable (there is deliberately no command-line flag, so the token stays out of shell history):
+
+```bash
+export AGENTHOST_BEARER_TOKEN=$(dotnet user-jwts create --project NexusOps.AgentHost \
+  --audience nexusops-agent-host --name eval --role NexusOps.Chat --valid-for 1d -o token)
+```
 
 ```bash
 dotnet run --project NexusOps.AppHost    # or: dotnet run --project NexusOps.AgentHost
@@ -405,7 +466,7 @@ This is the default mode (no flag needed) — it sends every dataset prompt to a
 turn, records which tool the agent actually invoked, and prints a pass/fail line per case plus a
 summary table (total/passed/failed/pass rate). Before sending any prompt, it probes `AgentHost`'s
 `/health` endpoint; if nothing is reachable there, it prints a `SKIPPED` banner with the exact setup
-steps above and exits successfully — **never** as a failure. This is what makes it safe for live mode
+steps above and exits successfully — **never** as a failure. The same holds when AgentHost is reachable but `AGENTHOST_BEARER_TOKEN` is unset or blank: it prints `SKIPPED` with the token steps and sends no prompt. If the first chat is answered `401` (token not accepted) or `403` (no chat role), the run stops with one line naming the status and exits `1`. The run's chats count against the token's per-identity allowance. This is what makes it safe for live mode
 to be the default: running it by accident with no `AgentHost` running cannot break anything.
 
 For the credential-free checks that run in CI today, see [Testing](#testing).
