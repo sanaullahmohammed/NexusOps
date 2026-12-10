@@ -195,7 +195,7 @@ A message that a workflow step cannot process, a malformed one for example, fail
 
   `FailedAndCompensated` MUST be reported only when the reversal answered success (Clarifications).
 - **FR-010**: The approval answer, the action's durable record, any later "already decided" answer and the notification MUST all carry the same outcome. No description MAY claim a change or a reversal that was not confirmed. The description of a `RequiresReconciliation` outcome MUST say what is known: which legs were confirmed, which failed, and which are unconfirmed.
-- **FR-011**: Every `RequiresReconciliation` outcome MUST produce an error-level log and a metric an alert can use. Each names the action's reference and the reason (one of FR-009's five), and neither carries a requester's or decider's identity.
+- **FR-011**: Every `RequiresReconciliation` outcome MUST produce an error-level log and a metric an alert can use. The log names the action's reference and the reason (one of FR-009's five). The metric is tagged with the reason, but not with the reference, which would make one series per action; an alert leads to the log and to FR-012's listing. Neither carries a requester's or decider's identity.
 - **FR-012**: An operator MUST be able to list, from the durable record, every action whose outcome is `RequiresReconciliation`, with its reason. A documented procedure MUST say how to check and reconcile each reason. The procedure MUST also give a query for actions that have been executing for more than two minutes (the legs' worst case is 15 seconds), and say what to check for them. Both are queries on the durable record: there is no endpoint, and no way to mark an item resolved inside the system (Clarifications).
 
 **A failing step stays contained**

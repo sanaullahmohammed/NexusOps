@@ -2,7 +2,7 @@
 
 <!-- SPECKIT START -->
 
-**Active Feature Plan**: [specs/028-bus-trust/plan.md](specs/028-bus-trust/plan.md)
+**Active Feature Plan**: [specs/030-mutation-leg-integrity/plan.md](specs/030-mutation-leg-integrity/plan.md)
 
 ## Project Overview
 
