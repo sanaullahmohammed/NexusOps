@@ -5,14 +5,15 @@ using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
+using NexusOps.AgentHost.Authentication;
+using NexusOps.AgentHost.Services;
 
 namespace NexusOps.AgentHost.Guardrails;
 
 /// <summary>
-/// Wires the chat cost guardrails (feature 018, ISSUES.md SEC-3). Three calls cover it:
-/// <see cref="AddChatGuardrails"/> on the services, <see cref="UseChatGuardrails"/> on the
-/// pipeline, and <see cref="WithChatGuardrails"/> on the chat route group only — never on
-/// <c>/health</c>, <c>/alive</c>, or the approval endpoints (FR-013).
+/// Wires the chat cost guardrails (feature 018, ISSUES.md SEC-3). Two calls cover it:
+/// <see cref="AddChatGuardrails"/> on the services and <see cref="WithChatGuardrails"/> on the chat
+/// route group only — never on <c>/health</c>, <c>/alive</c>, or the approval endpoints (FR-013).
 /// </summary>
 public static class ChatGuardrailServiceExtensions
 {
@@ -47,7 +48,7 @@ public static class ChatGuardrailServiceExtensions
                 limiter.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
                 limiter.AddPolicy(PerCallerPolicy, context =>
                     RateLimitPartition.GetFixedWindowLimiter(
-                        context.Connection.RemoteIpAddress?.ToString() ?? CallerLogToken.Unknown,
+                        PartitionKey(context),
                         _ => new FixedWindowRateLimiterOptions
                         {
                             PermitLimit = settings.PerCallerPermitLimit,
@@ -100,12 +101,17 @@ public static class ChatGuardrailServiceExtensions
         return services;
     }
 
-    /// <summary>Adds forwarded-address handling, then the rate limiter. Call before mapping endpoints.</summary>
-    public static WebApplication UseChatGuardrails(this WebApplication app)
+    /// <summary>
+    /// The per-caller allowance belongs to an identity (feature 025 D7): <c>p:</c> plus the caller's
+    /// <see cref="SessionOwner"/> digest when the request is authenticated, otherwise <c>ip:</c> plus the
+    /// address, so two callers behind one address no longer share an allowance.
+    /// </summary>
+    private static string PartitionKey(HttpContext context)
     {
-        app.UseForwardedHeaders();
-        app.UseRateLimiter();
-        return app;
+        var caller = context.RequestServices.GetService<CallerIdentityFactory>()?.FromPrincipal(context.User);
+        return caller is not null
+            ? "p:" + SessionOwner.For(caller)
+            : "ip:" + (context.Connection.RemoteIpAddress?.ToString() ?? CallerLogToken.Unknown);
     }
 
     /// <summary>Applies every chat guardrail to <paramref name="group"/>, which should be the chat group only.</summary>

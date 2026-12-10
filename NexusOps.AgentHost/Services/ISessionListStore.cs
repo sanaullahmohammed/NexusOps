@@ -28,6 +28,6 @@ public interface ISessionListStore
     /// <summary>Sets the key's expiry to <paramref name="ttl"/>, if the key exists.</summary>
     Task RefreshAsync(string key, TimeSpan ttl);
 
-    /// <summary>Deletes the key, if it exists.</summary>
-    Task DeleteAsync(string key);
+    /// <summary>Deletes the key, if it exists. True when a key was removed.</summary>
+    Task<bool> DeleteAsync(string key);
 }

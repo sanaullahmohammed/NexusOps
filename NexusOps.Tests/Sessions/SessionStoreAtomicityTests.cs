@@ -8,7 +8,8 @@ namespace NexusOps.Tests.Sessions;
 /// <summary>021 FR-001 to FR-003: a save is one atomic append, so overlapping saves lose nothing.</summary>
 public class SessionStoreAtomicityTests
 {
-    private static string KeyOf(string id) => $"nexusops:session:v2:{id}";
+    private static readonly SessionOwner Owner = SessionOwner.For(TestCallers.Alice);
+    private static string KeyOf(string id) => $"nexusops:session:v3:{Owner}:{id}";
 
     private static (RedisConversationStore Store, InMemorySessionListStore List) Create(ConversationSessionOptions? o = null)
     {
@@ -30,11 +31,11 @@ public class SessionStoreAtomicityTests
         for (var round = 0; round < 100; round++)
         {
             var id = Guid.NewGuid().ToString();
-            Assert.True(await store.AppendTurnsAsync(id, [T("base-u"), T("base-a", "assistant")], options));
+            Assert.True(await store.AppendTurnsAsync(Owner, id, [T("base-u"), T("base-a", "assistant")], options));
 
             list.HoldAppends();
-            var a = store.AppendTurnsAsync(id, [T("uA"), T("aA", "assistant")], options);
-            var b = store.AppendTurnsAsync(id, [T("uB"), T("aB", "assistant")], options);
+            var a = store.AppendTurnsAsync(Owner, id, [T("uA"), T("aA", "assistant")], options);
+            var b = store.AppendTurnsAsync(Owner, id, [T("uB"), T("aB", "assistant")], options);
             await list.WaitForPendingAppendsAsync(2).WaitAsync(TimeSpan.FromSeconds(10));
 
             var first = random.Next(2);
@@ -43,7 +44,7 @@ public class SessionStoreAtomicityTests
             Assert.True(await a.WaitAsync(TimeSpan.FromSeconds(10)));
             Assert.True(await b.WaitAsync(TimeSpan.FromSeconds(10)));
 
-            var result = await store.GetHistoryAsync(id);
+            var result = await store.GetHistoryAsync(Owner, id);
             Assert.Equal(HistoryOutcome.Found, result.Outcome);
             var contents = result.Turns.Select(t => t.Content).ToList();
             Assert.Equal(6, contents.Count);
@@ -72,7 +73,7 @@ public class SessionStoreAtomicityTests
         var (store, list) = Create();
         var options = new ConversationSessionOptions { StoreTimeoutMilliseconds = 30000 };
 
-        await store.AppendTurnsAsync("s", [T("u"), T("a", "assistant")], options);
+        await store.AppendTurnsAsync(Owner, "s", [T("u"), T("a", "assistant")], options);
 
         Assert.Equal(1, list.CallCount(SessionListOp.Append));
         Assert.Equal(0, list.CallCount(SessionListOp.Read));
@@ -86,17 +87,17 @@ public class SessionStoreAtomicityTests
         var options = new ConversationSessionOptions { MaxTurns = 4, StoreTimeoutMilliseconds = 30000 };
         var (store, list) = Create(options);
         var id = Guid.NewGuid().ToString();
-        await store.AppendTurnsAsync(id, [T("s1"), T("s2", "assistant"), T("s3"), T("s4", "assistant")], options);
+        await store.AppendTurnsAsync(Owner, id, [T("s1"), T("s2", "assistant"), T("s3"), T("s4", "assistant")], options);
 
         list.HoldAppends();
-        var a = store.AppendTurnsAsync(id, [T("uA"), T("aA", "assistant")], options);
-        var b = store.AppendTurnsAsync(id, [T("uB"), T("aB", "assistant")], options);
+        var a = store.AppendTurnsAsync(Owner, id, [T("uA"), T("aA", "assistant")], options);
+        var b = store.AppendTurnsAsync(Owner, id, [T("uB"), T("aB", "assistant")], options);
         await list.WaitForPendingAppendsAsync(2).WaitAsync(TimeSpan.FromSeconds(10));
         list.ReleaseAppend(0);
         list.ReleaseAppend(1);
         await Task.WhenAll(a, b).WaitAsync(TimeSpan.FromSeconds(10));
 
-        var contents = (await store.GetHistoryAsync(id)).Turns.Select(t => t.Content);
+        var contents = (await store.GetHistoryAsync(Owner, id)).Turns.Select(t => t.Content);
         Assert.Equal(["uA", "aA", "uB", "aB"], contents);
     }
 
@@ -108,14 +109,14 @@ public class SessionStoreAtomicityTests
         var id = Guid.NewGuid().ToString();
 
         list.HoldAppends();
-        var pair = store.AppendTurnsAsync(id, [T("uA"), T("aA", "assistant")], options);
-        var alone = store.AppendTurnsAsync(id, [T("uOnly")], options);
+        var pair = store.AppendTurnsAsync(Owner, id, [T("uA"), T("aA", "assistant")], options);
+        var alone = store.AppendTurnsAsync(Owner, id, [T("uOnly")], options);
         await list.WaitForPendingAppendsAsync(2).WaitAsync(TimeSpan.FromSeconds(10));
         list.ReleaseAppend(1);
         list.ReleaseAppend(0);
         await Task.WhenAll(pair, alone).WaitAsync(TimeSpan.FromSeconds(10));
 
-        Assert.Equal(["uOnly", "uA", "aA"], (await store.GetHistoryAsync(id)).Turns.Select(t => t.Content));
+        Assert.Equal(["uOnly", "uA", "aA"], (await store.GetHistoryAsync(Owner, id)).Turns.Select(t => t.Content));
     }
 
     [Fact]
@@ -124,7 +125,7 @@ public class SessionStoreAtomicityTests
         var options = new ConversationSessionOptions { MaxTurns = 7, SlidingExpirationMinutes = 12, StoreTimeoutMilliseconds = 30000 };
         var (store, list) = Create(options);
 
-        await store.AppendTurnsAsync("s", [T("u")], options);
+        await store.AppendTurnsAsync(Owner, "s", [T("u")], options);
 
         Assert.Equal(TimeSpan.FromMinutes(12), list.TtlOf(KeyOf("s")));
         Assert.Equal(1, list.CallCount(SessionListOp.Append));

@@ -41,5 +41,5 @@ public sealed class RedisSessionListStore(IConnectionMultiplexer redis) : ISessi
 
     public Task RefreshAsync(string key, TimeSpan ttl) => redis.GetDatabase().KeyExpireAsync(key, ttl);
 
-    public Task DeleteAsync(string key) => redis.GetDatabase().KeyDeleteAsync(key);
+    public Task<bool> DeleteAsync(string key) => redis.GetDatabase().KeyDeleteAsync(key);
 }

@@ -93,6 +93,12 @@ public sealed class FakeConversationStore : IConversationStore
     /// <summary>Session IDs passed to <see cref="AppendTurnsAsync"/>, in order.</summary>
     public List<string> AppendedTo { get; } = [];
 
+    /// <summary>The owner passed on every call (read, save and delete), in order (feature 025).</summary>
+    public List<SessionOwner> Owners { get; } = [];
+
+    /// <summary>What <see cref="DeleteSessionAsync"/> reports: true when the deletion was confirmed.</summary>
+    public bool ConfirmDeletes { get; set; } = true;
+
     /// <summary>Number of times history retrieval was attempted.</summary>
     public int GetCallCount { get; private set; }
 
@@ -101,9 +107,10 @@ public sealed class FakeConversationStore : IConversationStore
     public IReadOnlyList<ConversationTurn> TurnsFor(string sessionId) =>
         _sessions.TryGetValue(sessionId, out var turns) ? turns : [];
 
-    public Task<HistoryResult> GetHistoryAsync(string sessionId, CancellationToken cancellationToken = default)
+    public Task<HistoryResult> GetHistoryAsync(SessionOwner owner, string sessionId, CancellationToken cancellationToken = default)
     {
         GetCallCount++;
+        Owners.Add(owner);
 
         if (HonourCancellation)
             cancellationToken.ThrowIfCancellationRequested();
@@ -116,9 +123,10 @@ public sealed class FakeConversationStore : IConversationStore
             : HistoryResult.Missing());
     }
 
-    public Task<bool> AppendTurnsAsync(string sessionId, IReadOnlyList<ConversationTurn> newTurns, ConversationSessionOptions options, CancellationToken cancellationToken = default)
+    public Task<bool> AppendTurnsAsync(SessionOwner owner, string sessionId, IReadOnlyList<ConversationTurn> newTurns, ConversationSessionOptions options, CancellationToken cancellationToken = default)
     {
         AppendedTo.Add(sessionId);
+        Owners.Add(owner);
 
         if (IsUnavailable || !ConfirmSaves)
             return Task.FromResult(false);   // degraded: the write is dropped and reported unconfirmed
@@ -137,10 +145,11 @@ public sealed class FakeConversationStore : IConversationStore
         return Task.FromResult(true);
     }
 
-    public Task DeleteSessionAsync(string sessionId, CancellationToken cancellationToken = default)
+    public Task<bool> DeleteSessionAsync(SessionOwner owner, string sessionId, CancellationToken cancellationToken = default)
     {
+        Owners.Add(owner);
         _sessions.Remove(sessionId);
-        return Task.CompletedTask;
+        return Task.FromResult(ConfirmDeletes);
     }
 }
 

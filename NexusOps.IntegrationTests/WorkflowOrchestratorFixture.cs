@@ -5,6 +5,7 @@ using MassTransit;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using NexusOps.Contracts.Messages;
+using Npgsql;
 
 namespace NexusOps.IntegrationTests;
 
@@ -80,6 +81,47 @@ public sealed class WorkflowOrchestratorFixture : IAsyncLifetime
 
     public IRequestClient<RejectOrderAction> RejectClient =>
         _busHost.Services.GetRequiredService<IRequestClient<RejectOrderAction>>();
+
+    /// <summary>
+    /// One <c>OrderActionSagaState</c> row, as the saga persisted it: the state, who requested the
+    /// action and who decided it (feature 025, FR-020). Every identity part is null when unrecorded.
+    /// </summary>
+    public sealed record OrderActionRow(
+        string CurrentState,
+        string? RequestedByIssuer, string? RequestedBySubject, string? RequestedByName,
+        string? DecidedByIssuer, string? DecidedBySubject, string? DecidedByName,
+        DateTimeOffset? DecidedAt);
+
+    /// <summary>
+    /// Reads the saga row for <paramref name="correlationId"/> straight from PostgreSQL, or null when
+    /// there is none. The audit answer to "who requested and who approved" lives in this row.
+    /// </summary>
+    public async Task<OrderActionRow?> ReadOrderActionRowAsync(Guid correlationId)
+    {
+        var connectionString = await _app.GetConnectionStringAsync("workfloworchestrator")
+            ?? throw new InvalidOperationException("The workfloworchestrator connection string is unavailable.");
+
+        await using var connection = new NpgsqlConnection(connectionString);
+        await connection.OpenAsync();
+        await using var command = new NpgsqlCommand(
+            """
+            SELECT "CurrentState", "RequestedByIssuer", "RequestedBySubject", "RequestedByName",
+                   "DecidedByIssuer", "DecidedBySubject", "DecidedByName", "DecidedAt"
+            FROM "OrderActionSagaState" WHERE "CorrelationId" = @id
+            """, connection);
+        command.Parameters.AddWithValue("id", correlationId);
+
+        await using var reader = await command.ExecuteReaderAsync();
+        if (!await reader.ReadAsync())
+        {
+            return null;
+        }
+
+        string? Text(int i) => reader.IsDBNull(i) ? null : reader.GetString(i);
+        return new OrderActionRow(
+            reader.GetString(0), Text(1), Text(2), Text(3), Text(4), Text(5), Text(6),
+            reader.IsDBNull(7) ? null : reader.GetFieldValue<DateTimeOffset>(7));
+    }
 
     public HttpClient CreateOrderServiceClient() => _app.CreateHttpClient("order-service");
 

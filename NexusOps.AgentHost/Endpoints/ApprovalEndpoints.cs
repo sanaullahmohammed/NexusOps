@@ -1,4 +1,7 @@
 using MassTransit;
+using NexusOps.AgentHost.Authentication;
+using NexusOps.Contracts.Dtos;
+using NexusOps.Contracts.Identity;
 using NexusOps.Contracts.Messages;
 
 namespace NexusOps.AgentHost.Endpoints;
@@ -12,17 +15,38 @@ public static class ApprovalEndpoints
 {
     public static IEndpointRouteBuilder MapApprovalEndpoints(this IEndpointRouteBuilder app)
     {
-        var group = app.MapGroup("/api/approvals").WithTags("Approvals");
+        var group = app.MapGroup("/api/approvals").WithTags("Approvals")
+            .RequireAuthorization(CallerAuthenticationOptions.ApproverPolicy);
 
-        group.MapPost("/{id:guid}/approve", async (Guid id, IRequestClient<ApproveOrderAction> client, CancellationToken ct) =>
+        group.MapPost("/{id:guid}/approve", async (Guid id, HttpContext http, CallerIdentityFactory callers, IRequestClient<ApproveOrderAction> client, ILoggerFactory loggers, CancellationToken ct) =>
         {
+            // The decider is the authenticated caller and nothing else: not the body, not the query,
+            // not a header (feature 025 FR-007, research D12).
+            if (callers.FromPrincipal(http.User) is not { } caller)
+            {
+                return Results.Challenge();
+            }
+
             try
             {
                 // Blocks until the saga's execution consumer reports a final outcome — the
                 // response carries the real result, not an interim acknowledgment
                 // (research.md Decision 3; timeout budget in contracts/saga-message-contracts.md).
-                var response = await client.GetResponse<OrderActionDecisionResult>(new ApproveOrderAction(id), ct);
-                return Results.Ok(response.Message);
+                var response = await client.GetResponse<OrderActionDecisionResult>(new ApproveOrderAction(id, caller), ct);
+                return response.Message.DecisionStatus switch
+                {
+                    OrderActionDecisionOutcome.SelfApprovalRefused => Refuse(loggers, caller, response.Message,
+                        "https://tools.ietf.org/html/rfc9110#section-15.5.4",
+                        "An approver may not approve their own request.",
+                        "This action was requested by the same caller. Another approver must decide it; it is still pending.",
+                        StatusCodes.Status403Forbidden),
+                    OrderActionDecisionOutcome.RequesterUnknown => Refuse(loggers, caller, response.Message,
+                        "https://tools.ietf.org/html/rfc9110#section-15.5.10",
+                        "This action has no recorded requester.",
+                        "It was requested before requesters were recorded, so separation of duties cannot be checked. Reject it, and request it again.",
+                        StatusCodes.Status409Conflict),
+                    _ => Results.Ok(response.Message)
+                };
             }
             catch (RequestTimeoutException)
             {
@@ -44,15 +68,23 @@ public static class ApprovalEndpoints
         })
         .WithName("ApproveOrderAction")
         .WithSummary("Approve a pending refund or cancellation")
-        .WithDescription("Executes the requested mutation and returns the real outcome (Executed, Failed, or FailedAndCompensated), or reports AlreadyDecided/NotFound.")
+        .WithDescription("Executes the requested mutation and returns the real outcome (Executed, Failed, or FailedAndCompensated), or reports AlreadyDecided/NotFound. The decider is the authenticated caller. Two refusals leave the action pending: 403 SelfApprovalRefused when the caller requested it, and 409 RequesterUnknown when it was requested before requesters were recorded (reject it and request it again).")
         .Produces<OrderActionDecisionResult>(StatusCodes.Status200OK)
+        .Produces(StatusCodes.Status401Unauthorized)
+        .ProducesProblem(StatusCodes.Status403Forbidden)
+        .ProducesProblem(StatusCodes.Status409Conflict)
         .ProducesProblem(StatusCodes.Status504GatewayTimeout);
 
-        group.MapPost("/{id:guid}/reject", async (Guid id, string? reason, IRequestClient<RejectOrderAction> client, CancellationToken ct) =>
+        group.MapPost("/{id:guid}/reject", async (Guid id, string? reason, HttpContext http, CallerIdentityFactory callers, IRequestClient<RejectOrderAction> client, CancellationToken ct) =>
         {
+            if (callers.FromPrincipal(http.User) is not { } caller)
+            {
+                return Results.Challenge();
+            }
+
             try
             {
-                var response = await client.GetResponse<OrderActionDecisionResult>(new RejectOrderAction(id, reason), ct);
+                var response = await client.GetResponse<OrderActionDecisionResult>(new RejectOrderAction(id, reason, caller), ct);
                 return Results.Ok(response.Message);
             }
             catch (RequestTimeoutException)
@@ -71,8 +103,29 @@ public static class ApprovalEndpoints
         .WithSummary("Reject a pending refund or cancellation")
         .WithDescription("Permanently prevents the requested mutation from ever executing. Responds immediately.")
         .Produces<OrderActionDecisionResult>(StatusCodes.Status200OK)
+        .Produces(StatusCodes.Status401Unauthorized)
+        .Produces(StatusCodes.Status403Forbidden)
         .ProducesProblem(StatusCodes.Status504GatewayTimeout);
 
         return app;
+    }
+
+    private static IResult Refuse(
+        ILoggerFactory loggers, CallerIdentity caller, OrderActionDecisionResult result,
+        string type, string title, string detail, int status)
+    {
+        ApprovalLog.Refused(loggers.CreateLogger(ApprovalLog.Category),
+            result.DecisionStatus.ToString(), PrincipalLogToken.For(caller), result.ApprovalReference);
+
+        return Results.Problem(
+            type: type,
+            title: title,
+            detail: detail,
+            statusCode: status,
+            extensions: new Dictionary<string, object?>
+            {
+                ["outcome"] = result.DecisionStatus.ToString(),
+                ["approvalReference"] = result.ApprovalReference
+            });
     }
 }

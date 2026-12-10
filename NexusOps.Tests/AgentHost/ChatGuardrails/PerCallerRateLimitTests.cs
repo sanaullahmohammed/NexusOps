@@ -1,4 +1,5 @@
 using System.Net;
+using NexusOps.Tests.AgentHost.Authentication;
 
 namespace NexusOps.Tests.AgentHost.ChatGuardrails;
 
@@ -43,32 +44,60 @@ public class PerCallerRateLimitTests
     }
 
     [Fact]
-    public async Task ThroughATrustedProxy_EachForwardedCallerHasItsOwnAllowance()
+    public async Task TwoIdentitiesOnOneAddress_EachGetTheirOwnAllowance()
+    {
+        await using var host = await ChatGuardrailTestHost.StartAsync(Settings(permits: 2));
+        var alice = TestCredential.Bearer(TestJwt.Token(TestCallers.Alice, Roles.Chat));
+        var bob = TestCredential.Bearer(TestJwt.Token(TestCallers.Bob, Roles.Chat));
+
+        for (var i = 0; i < 2; i++)
+        {
+            Assert.Equal(HttpStatusCode.OK, (await host.PostChatAsync(credential: alice)).StatusCode);
+        }
+        Assert.Equal(HttpStatusCode.TooManyRequests, (await host.PostChatAsync(credential: alice)).StatusCode);
+
+        for (var i = 0; i < 2; i++)
+        {
+            Assert.Equal(HttpStatusCode.OK, (await host.PostChatAsync(credential: bob)).StatusCode);
+        }
+        Assert.Equal(HttpStatusCode.TooManyRequests, (await host.PostChatAsync(credential: bob)).StatusCode);
+    }
+
+    [Fact]
+    public async Task OneIdentityThroughATrustedProxy_FromTwoForwardedAddresses_SharesOneAllowance()
     {
         await using var host = await ChatGuardrailTestHost.StartAsync(Settings(3, 60, "127.0.0.1"));
 
-        for (var i = 0; i < 3; i++)
-        {
-            Assert.Equal(HttpStatusCode.OK, (await host.PostChatAsync(forwardedFor: "203.0.113.1")).StatusCode);
-        }
-
-        Assert.Equal(HttpStatusCode.TooManyRequests, (await host.PostChatAsync(forwardedFor: "203.0.113.1")).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await host.PostChatAsync(forwardedFor: "203.0.113.1")).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await host.PostChatAsync(forwardedFor: "203.0.113.2")).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await host.PostChatAsync(forwardedFor: "203.0.113.1")).StatusCode);
+        Assert.Equal(HttpStatusCode.TooManyRequests, (await host.PostChatAsync(forwardedFor: "203.0.113.2")).StatusCode);
+    }
+
+    [Fact]
+    public async Task ThroughATrustedProxy_TheForwardedAddressIsTheCallersAddress()
+    {
+        await using var host = await ChatGuardrailTestHost.StartAsync(Settings(3, 60, "127.0.0.1"));
+        var request = new HttpRequestMessage(HttpMethod.Get, "/address");
+        request.Headers.Add("X-Forwarded-For", "203.0.113.7");
+
+        var response = await host.Http.SendAsync(request);
+
+        Assert.Equal("203.0.113.7", await response.Content.ReadAsStringAsync());
     }
 
     [Fact]
     public async Task WithNoTrustedProxy_AForwardedAddressIsIgnored_EvenFromLoopback()
     {
         // ASP.NET Core trusts loopback proxies by default; the guardrails clear that (research D6),
-        // so a caller cannot claim a fresh address per request.
+        // so a caller cannot claim another address by sending a header.
         await using var host = await ChatGuardrailTestHost.StartAsync(Settings());
+        var request = new HttpRequestMessage(HttpMethod.Get, "/address");
+        request.Headers.Add("X-Forwarded-For", "203.0.113.7");
 
-        for (var i = 0; i < 3; i++)
-        {
-            Assert.Equal(HttpStatusCode.OK, (await host.PostChatAsync(forwardedFor: $"203.0.113.{i + 1}")).StatusCode);
-        }
+        var response = await host.Http.SendAsync(request);
 
-        Assert.Equal(HttpStatusCode.TooManyRequests, (await host.PostChatAsync(forwardedFor: "203.0.113.99")).StatusCode);
+        Assert.Equal("127.0.0.1", await response.Content.ReadAsStringAsync());
     }
 
     [Fact]

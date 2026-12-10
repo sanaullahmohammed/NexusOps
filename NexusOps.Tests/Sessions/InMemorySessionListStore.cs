@@ -59,6 +59,9 @@ public sealed class InMemorySessionListStore : ISessionListStore
 
     public void HangOn(SessionListOp op) { lock (_gate) _hangs.Add(op); }
 
+    /// <summary>Ends an outage: later calls to <paramref name="op"/> neither fail nor hang.</summary>
+    public void Recover(SessionListOp op) { lock (_gate) { _failures.Remove(op); _hangs.Remove(op); } }
+
     /// <summary>Faults every hung call, as a late failure of an abandoned command would.</summary>
     public void FaultHung(Exception ex)
     {
@@ -143,15 +146,14 @@ public sealed class InMemorySessionListStore : ISessionListStore
         }
     }
 
-    public Task DeleteAsync(string key)
+    public Task<bool> DeleteAsync(string key)
     {
         lock (_gate)
         {
             _calls.Add((SessionListOp.Delete, key));
-            if (Gate(SessionListOp.Delete) is { } gated) return gated;
-            _lists.Remove(key);
+            if (Gate(SessionListOp.Delete) is { } gated) return Typed<bool>(gated, false);
             _ttls.Remove(key);
-            return Task.CompletedTask;
+            return Task.FromResult(_lists.Remove(key));
         }
     }
 
@@ -172,6 +174,12 @@ public sealed class InMemorySessionListStore : ISessionListStore
     {
         await t;
         return [];
+    }
+
+    private static async Task<T> Typed<T>(Task t, T result)
+    {
+        await t;
+        return result;
     }
 
     // Caller holds _gate.

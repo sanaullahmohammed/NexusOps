@@ -1,6 +1,7 @@
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
+using NexusOps.AgentHost.Authentication;
 using NexusOps.AgentHost.Configuration;
 using NexusOps.AgentHost.Services;
 
@@ -19,14 +20,14 @@ public class AgentServiceToolsInvokedTests
             new FakeConversationStore(),
             Options.Create(new ConversationSessionOptions()),
             NullLogger<AgentService>.Instance,
-            NoOpDailyTokenBudget.Instance);
+            NoOpDailyTokenBudget.Instance, new CallerContext());
 
     [Fact]
     public async Task WhenTheAgentInvokesATool_ItsNameIsReturned()
     {
         var agent = FakeAgent.InvokingTools("investigate_order_root_cause");
 
-        var (_, _, toolsInvoked) = await Create(agent).SendAsync("why is ORD-0001 delayed?", CallerSessionId);
+        var (_, _, toolsInvoked) = await Create(agent).SendAsync("why is ORD-0001 delayed?", CallerSessionId, TestCallers.Alice);
 
         Assert.Equal(["investigate_order_root_cause"], toolsInvoked);
     }
@@ -36,7 +37,7 @@ public class AgentServiceToolsInvokedTests
     {
         var agent = FakeAgent.Echoing("just chatting");
 
-        var (_, _, toolsInvoked) = await Create(agent).SendAsync("hello", CallerSessionId);
+        var (_, _, toolsInvoked) = await Create(agent).SendAsync("hello", CallerSessionId, TestCallers.Alice);
 
         Assert.NotNull(toolsInvoked);
         Assert.Empty(toolsInvoked);
@@ -47,7 +48,7 @@ public class AgentServiceToolsInvokedTests
     {
         var agent = FakeAgent.InvokingTools("get_order_details", "get_inventory_level");
 
-        var (_, _, toolsInvoked) = await Create(agent).SendAsync("compound question", CallerSessionId);
+        var (_, _, toolsInvoked) = await Create(agent).SendAsync("compound question", CallerSessionId, TestCallers.Alice);
 
         Assert.Equal(["get_order_details", "get_inventory_level"], toolsInvoked);
     }

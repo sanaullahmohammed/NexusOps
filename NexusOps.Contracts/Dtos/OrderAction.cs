@@ -31,7 +31,21 @@ public enum OrderActionDecisionOutcome
     Approved,
     Rejected,
     AlreadyDecided,
-    NotFound
+    NotFound,
+
+    /// <summary>
+    /// The approver is the requester (feature 025, FR-008). Nothing was decided: the action is still
+    /// awaiting approval, and another approver may decide it. Appended after
+    /// <see cref="NotFound"/> so no existing number moves on the bus.
+    /// </summary>
+    SelfApprovalRefused = 4,
+
+    /// <summary>
+    /// No requester is recorded for the action (a request created before feature 025, or in flight
+    /// at the cut-over; FR-010), so separation of duties cannot be checked. Nothing was decided:
+    /// reject it, and request it again.
+    /// </summary>
+    RequesterUnknown = 5
 }
 
 /// <summary>

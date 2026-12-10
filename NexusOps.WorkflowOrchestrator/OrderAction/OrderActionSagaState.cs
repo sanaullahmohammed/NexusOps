@@ -35,6 +35,23 @@ public sealed class OrderActionSagaState : SagaStateMachineInstance
 
     public OrderActionExecutionOutcome? ExecutionOutcome { get; set; }
 
+    /// <summary>
+    /// Who requested the action: the authenticated caller whose chat produced it (feature 025). All
+    /// three are null for a request created before requesters were recorded, which can be rejected
+    /// but not approved. <see cref="RequestedByName"/> is for audit readability only.
+    /// </summary>
+    public string? RequestedByIssuer { get; set; }
+    public string? RequestedBySubject { get; set; }
+    public string? RequestedByName { get; set; }
+
+    /// <summary>
+    /// Who decided the action, set in the same transition as <see cref="DecidedAt"/> and never by a
+    /// refused approval (feature 025).
+    /// </summary>
+    public string? DecidedByIssuer { get; set; }
+    public string? DecidedBySubject { get; set; }
+    public string? DecidedByName { get; set; }
+
     public DateTimeOffset RequestedAt { get; set; }
     public DateTimeOffset? DecidedAt { get; set; }
     public DateTimeOffset? CompletedAt { get; set; }

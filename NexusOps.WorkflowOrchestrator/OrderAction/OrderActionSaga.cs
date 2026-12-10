@@ -1,5 +1,6 @@
 using MassTransit;
 using NexusOps.Contracts.Dtos;
+using NexusOps.Contracts.Identity;
 using NexusOps.Contracts.Messages;
 
 namespace NexusOps.WorkflowOrchestrator.OrderAction;
@@ -70,6 +71,7 @@ public sealed class OrderActionSaga : MassTransitStateMachine<OrderActionSagaSta
                     context.Saga.OrderId = context.Message.OrderId;
                     context.Saga.Amount = context.Message.Amount;
                     context.Saga.Reason = context.Message.Reason;
+                    RecordRequester(context.Saga, context.Message.RequestedBy);
                     context.Saga.RequestResponseAddress = context.ResponseAddress;
                     context.Saga.RequestRequestId = context.RequestId;
                     context.Saga.RequestedAt = DateTimeOffset.UtcNow;
@@ -82,6 +84,7 @@ public sealed class OrderActionSaga : MassTransitStateMachine<OrderActionSagaSta
                     context.Saga.ActionType = OrderActionType.Cancellation;
                     context.Saga.OrderId = context.Message.OrderId;
                     context.Saga.Reason = context.Message.Reason;
+                    RecordRequester(context.Saga, context.Message.RequestedBy);
                     context.Saga.RequestResponseAddress = context.ResponseAddress;
                     context.Saga.RequestRequestId = context.RequestId;
                     context.Saga.RequestedAt = DateTimeOffset.UtcNow;
@@ -95,15 +98,7 @@ public sealed class OrderActionSaga : MassTransitStateMachine<OrderActionSagaSta
 
         During(AwaitingApproval,
             When(Approve)
-                .Then(context =>
-                {
-                    context.Saga.DecidedAt = DateTimeOffset.UtcNow;
-                    context.Saga.ApprovalResponseAddress = context.ResponseAddress;
-                    context.Saga.ApprovalRequestId = context.RequestId;
-                })
-                .Publish(context => new BeginOrderActionExecution(
-                    context.Saga.CorrelationId, context.Saga.ActionType, context.Saga.OrderId, context.Saga.Amount))
-                .TransitionTo(Executing),
+                .ThenAsync(HandleApproveAsync),
             When(Reject)
                 .ThenAsync(HandleRejectAsync));
 
@@ -183,10 +178,70 @@ public sealed class OrderActionSaga : MassTransitStateMachine<OrderActionSagaSta
         }
     }
 
+    private static void RecordRequester(OrderActionSagaState saga, CallerIdentity? requestedBy)
+    {
+        // A request without a requester (a message in flight from before feature 025) is recorded
+        // as "requester unknown": it can be rejected, never approved (data-model.md, FR-010).
+        saga.RequestedByIssuer = requestedBy?.Issuer;
+        saga.RequestedBySubject = requestedBy?.Subject;
+        saga.RequestedByName = requestedBy?.DisplayName;
+    }
+
+    /// <summary>
+    /// The decision table for <c>Approve</c> in <c>AwaitingApproval</c> (feature 025, research D10),
+    /// checked top to bottom. The two refusals respond and change nothing, so the action stays
+    /// pending and a refusal can never count as the decision.
+    /// </summary>
+    private async Task HandleApproveAsync(BehaviorContext<OrderActionSagaState, ApproveOrderAction> context)
+    {
+        var saga = context.Saga;
+        var decidedBy = context.Message.DecidedBy
+            ?? throw new InvalidOperationException(
+                $"ApproveOrderAction for {context.Message.ApprovalReference} carries no DecidedBy, so no decider can be recorded.");
+
+        if (saga.RequestedByIssuer is null || saga.RequestedBySubject is null)
+        {
+            await context.RespondAsync(new OrderActionDecisionResult(
+                saga.CorrelationId, OrderActionDecisionOutcome.RequesterUnknown, null,
+                "This action was requested before requesters were recorded. Reject it, and request it again."));
+            return;
+        }
+
+        var requester = new CallerIdentity(saga.RequestedByIssuer, saga.RequestedBySubject, saga.RequestedByName);
+        if (decidedBy.IsSameCaller(requester))
+        {
+            await context.RespondAsync(new OrderActionDecisionResult(
+                saga.CorrelationId, OrderActionDecisionOutcome.SelfApprovalRefused, null,
+                "An approver may not approve their own request; another approver must decide it. The action is still pending."));
+            return;
+        }
+
+        saga.DecidedAt = DateTimeOffset.UtcNow;
+        RecordDecider(saga, decidedBy);
+        saga.ApprovalResponseAddress = context.ResponseAddress;
+        saga.ApprovalRequestId = context.RequestId;
+
+        await context.Publish(new BeginOrderActionExecution(
+            saga.CorrelationId, saga.ActionType, saga.OrderId, saga.Amount));
+        await context.TransitionToState(Executing);
+    }
+
+    private static void RecordDecider(OrderActionSagaState saga, CallerIdentity decidedBy)
+    {
+        saga.DecidedByIssuer = decidedBy.Issuer;
+        saga.DecidedBySubject = decidedBy.Subject;
+        saga.DecidedByName = decidedBy.DisplayName;
+    }
+
     private async Task HandleRejectAsync(BehaviorContext<OrderActionSagaState, RejectOrderAction> context)
     {
         var saga = context.Saga;
+        var decidedBy = context.Message.DecidedBy
+            ?? throw new InvalidOperationException(
+                $"RejectOrderAction for {context.Message.ApprovalReference} carries no DecidedBy, so no decider can be recorded.");
+
         saga.DecidedAt = DateTimeOffset.UtcNow;
+        RecordDecider(saga, decidedBy);
         saga.CompletedAt = DateTimeOffset.UtcNow;
 
         var actionLabel = saga.ActionType == OrderActionType.Refund ? "refund" : "cancellation";

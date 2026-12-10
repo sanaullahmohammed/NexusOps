@@ -1,6 +1,7 @@
 using System.Net.Http.Json;
 using MassTransit;
 using NexusOps.Contracts.Dtos;
+using NexusOps.Contracts.Identity;
 using NexusOps.Contracts.Messages;
 
 namespace NexusOps.IntegrationTests;
@@ -79,6 +80,9 @@ public sealed class WorkflowOrchestratorIntegrationTests(WorkflowOrchestratorFix
         }
     }
 
+    private static readonly CallerIdentity Alice = new("dotnet-user-jwts", "alice", "alice");
+    private static readonly CallerIdentity Bob = new("dotnet-user-jwts", "bob", "bob");
+
     [Fact]
     public async Task ActionSaga_BlocksUntilApproval_ThenExecutesOnApprove()
     {
@@ -86,7 +90,7 @@ public sealed class WorkflowOrchestratorIntegrationTests(WorkflowOrchestratorFix
         const decimal refundAmount = 40.00m;
 
         var requestResponse = await fixture.RefundClient.GetResponse<OrderActionRequestResult>(
-            new RequestOrderRefund(orderId, refundAmount, "integration test: approve path"));
+            new RequestOrderRefund(orderId, refundAmount, "integration test: approve path", Alice));
 
         var request = requestResponse.Message;
         Assert.Equal(OrderActionStatus.AwaitingApproval, request.Status);
@@ -103,8 +107,20 @@ public sealed class WorkflowOrchestratorIntegrationTests(WorkflowOrchestratorFix
             Assert.NotEqual("refunded", beforeApproval.Status);
         }
 
+        // Alice requested it, so her own approval is refused and nothing changes (FR-008, FR-009).
+        var selfApproval = await fixture.ApproveClient.GetResponse<OrderActionDecisionResult>(
+            new ApproveOrderAction(request.ApprovalReference, Alice));
+        Assert.Equal(OrderActionDecisionOutcome.SelfApprovalRefused, selfApproval.Message.DecisionStatus);
+        Assert.Null(selfApproval.Message.ExecutionOutcome);
+        using (var orderServiceClient = fixture.CreateOrderServiceClient())
+        {
+            var afterRefusal = await orderServiceClient.GetFromJsonAsync<OrderSummary>($"/orders/{orderId}");
+            Assert.Null(afterRefusal!.RefundedAmount);
+            Assert.NotEqual("refunded", afterRefusal.Status);
+        }
+
         var decisionResponse = await fixture.ApproveClient.GetResponse<OrderActionDecisionResult>(
-            new ApproveOrderAction(request.ApprovalReference));
+            new ApproveOrderAction(request.ApprovalReference, Bob));
 
         var decision = decisionResponse.Message;
         Assert.Equal(OrderActionDecisionOutcome.Approved, decision.DecisionStatus);
@@ -117,6 +133,16 @@ public sealed class WorkflowOrchestratorIntegrationTests(WorkflowOrchestratorFix
             Assert.Equal("refunded", afterApproval!.Status);
             Assert.Equal(refundAmount, afterApproval.RefundedAmount);
         }
+
+        var row = await fixture.ReadOrderActionRowAsync(request.ApprovalReference);
+        Assert.NotNull(row);
+        Assert.Equal(Alice.Issuer, row!.RequestedByIssuer);
+        Assert.Equal("alice", row.RequestedBySubject);
+        Assert.Equal("alice", row.RequestedByName);
+        Assert.Equal(Bob.Issuer, row.DecidedByIssuer);
+        Assert.Equal("bob", row.DecidedBySubject);
+        Assert.Equal("bob", row.DecidedByName);
+        Assert.NotNull(row.DecidedAt);
     }
 
     [Fact]
@@ -125,14 +151,14 @@ public sealed class WorkflowOrchestratorIntegrationTests(WorkflowOrchestratorFix
         const string orderId = "ORD-0007";
 
         var requestResponse = await fixture.CancellationClient.GetResponse<OrderActionRequestResult>(
-            new RequestOrderCancellation(orderId, "integration test: reject path"));
+            new RequestOrderCancellation(orderId, "integration test: reject path", Alice));
 
         var request = requestResponse.Message;
         Assert.Equal(OrderActionStatus.AwaitingApproval, request.Status);
         Assert.NotEqual(Guid.Empty, request.ApprovalReference);
 
         var decisionResponse = await fixture.RejectClient.GetResponse<OrderActionDecisionResult>(
-            new RejectOrderAction(request.ApprovalReference, "integration test: not needed"));
+            new RejectOrderAction(request.ApprovalReference, "integration test: not needed", Bob));
 
         var decision = decisionResponse.Message;
         Assert.Equal(OrderActionDecisionOutcome.Rejected, decision.DecisionStatus);
@@ -147,7 +173,43 @@ public sealed class WorkflowOrchestratorIntegrationTests(WorkflowOrchestratorFix
         // A second decision against an already-rejected reference must be reported, not silently
         // re-applied or ignored (spec.md's AlreadyDecided outcome).
         var secondDecision = await fixture.RejectClient.GetResponse<OrderActionDecisionResult>(
-            new RejectOrderAction(request.ApprovalReference, "second attempt"));
+            new RejectOrderAction(request.ApprovalReference, "second attempt", Bob));
         Assert.Equal(OrderActionDecisionOutcome.AlreadyDecided, secondDecision.Message.DecisionStatus);
+
+        var row = await fixture.ReadOrderActionRowAsync(request.ApprovalReference);
+        Assert.NotNull(row);
+        Assert.Equal("bob", row!.DecidedBySubject);
+        Assert.Equal(Bob.Issuer, row.DecidedByIssuer);
+        Assert.NotNull(row.DecidedAt);
+    }
+
+    [Fact]
+    public async Task ActionSaga_RequestWithoutRequester_CannotBeApproved_ButCanBeRejected()
+    {
+        const string orderId = "ORD-0005";
+
+        // The old message shape, with no RequestedBy: still accepted, and recorded with an unknown
+        // requester (contracts/order-action-messages.md, compatibility during a deploy).
+        var requestResponse = await fixture.RefundClient.GetResponse<OrderActionRequestResult>(
+            new RequestOrderRefund(orderId, 10.00m, "integration test: no requester"));
+        var request = requestResponse.Message;
+        Assert.Equal(OrderActionStatus.AwaitingApproval, request.Status);
+
+        var approval = await fixture.ApproveClient.GetResponse<OrderActionDecisionResult>(
+            new ApproveOrderAction(request.ApprovalReference, Bob));
+        Assert.Equal(OrderActionDecisionOutcome.RequesterUnknown, approval.Message.DecisionStatus);
+
+        var pending = await fixture.ReadOrderActionRowAsync(request.ApprovalReference);
+        Assert.NotNull(pending);
+        Assert.Null(pending!.RequestedBySubject);
+        Assert.Null(pending.DecidedAt);
+        Assert.Null(pending.DecidedBySubject);
+
+        var rejection = await fixture.RejectClient.GetResponse<OrderActionDecisionResult>(
+            new RejectOrderAction(request.ApprovalReference, "integration test: no requester", Bob));
+        Assert.Equal(OrderActionDecisionOutcome.Rejected, rejection.Message.DecisionStatus);
+
+        var decided = await fixture.ReadOrderActionRowAsync(request.ApprovalReference);
+        Assert.Equal("bob", decided!.DecidedBySubject);
     }
 }

@@ -1,9 +1,10 @@
-using System.Diagnostics.CodeAnalysis;
 using Microsoft.Agents.AI;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Options;
+using NexusOps.AgentHost.Authentication;
 using NexusOps.AgentHost.Configuration;
 using NexusOps.AgentHost.Guardrails;
+using NexusOps.Contracts.Identity;
 
 namespace NexusOps.AgentHost.Services;
 
@@ -14,22 +15,28 @@ public sealed class AgentService : IAgentService
     private readonly IOptions<ConversationSessionOptions> _sessionOptions;
     private readonly ILogger<AgentService> _logger;
     private readonly IDailyTokenBudget _tokenBudget;
+    private readonly ICallerContext _callerContext;
 
-    public AgentService(AIAgent agent, IConversationStore store, IOptions<ConversationSessionOptions> sessionOptions, ILogger<AgentService> logger, IDailyTokenBudget tokenBudget)
+    public AgentService(AIAgent agent, IConversationStore store, IOptions<ConversationSessionOptions> sessionOptions, ILogger<AgentService> logger, IDailyTokenBudget tokenBudget, ICallerContext callerContext)
     {
         _agent = agent;
         _store = store;
         _sessionOptions = sessionOptions;
         _logger = logger;
         _tokenBudget = tokenBudget;
+        _callerContext = callerContext;
     }
 
-    public async Task<(string Response, string SessionId, IReadOnlyList<string> ToolsInvoked)> SendAsync(string prompt, string? sessionId, CancellationToken cancellationToken = default)
+    public async Task<(string Response, string SessionId, IReadOnlyList<string> ToolsInvoked)> SendAsync(string prompt, string? sessionId, CallerIdentity caller, CancellationToken cancellationToken = default)
     {
+        ArgumentNullException.ThrowIfNull(caller);
         var options = _sessionOptions.Value;
         var now = DateTimeOffset.UtcNow;
+        // 025 FR-013: computed once from the turn's caller, so the read and every save use one owner
+        // and a save after an outage can only land in the caller's own key.
+        var owner = SessionOwner.For(caller);
 
-        var (activeSessionId, history) = await ResolveSessionAsync(sessionId, now, cancellationToken);
+        var (activeSessionId, history) = await ResolveSessionAsync(owner, sessionId, now, cancellationToken);
 
         var messages = new List<ChatMessage>(history.Count + 1);
         foreach (var turn in history)
@@ -45,7 +52,15 @@ public sealed class AgentService : IAgentService
         IReadOnlyList<string> toolsInvoked;
         try
         {
-            var agentResponse = await _agent.RunAsync(messages, session: null, options: null, cancellationToken);
+            // Feature 025 (research D8): the caller is current for the model run and nothing else, so a
+            // mutation tool can attribute its request. Tool arguments come from the model and are
+            // never trusted for identity (E4).
+            AgentResponse agentResponse;
+            using (_callerContext.Begin(caller))
+            {
+                agentResponse = await _agent.RunAsync(messages, session: null, options: null, cancellationToken);
+            }
+
             responseText = agentResponse.ToString();
             toolsInvoked = ExtractToolsInvoked(agentResponse.Messages);
             // 018 FR-006: charge the daily budget for a call that has now been paid for.
@@ -73,13 +88,13 @@ public sealed class AgentService : IAgentService
             // identifier that turn was written under — otherwise it is unreachable until its TTL.
             // 021 FR-013: whether the save was confirmed travels with the exception, so the endpoint
             // never claims the prompt was recorded when the store did not say so.
-            var recorded = await PersistAsync(activeSessionId, [userTurn], options);
+            var recorded = await PersistAsync(owner, activeSessionId, [userTurn], options);
             throw new AgentInvocationException(activeSessionId, ex, recorded);
         }
 
         var assistantTurn = new ConversationTurn("assistant", responseText, DateTimeOffset.UtcNow);
         // 021 FR-013: logged only when the store confirmed the save.
-        if (await PersistAsync(activeSessionId, [userTurn, assistantTurn], options))
+        if (await PersistAsync(owner, activeSessionId, [userTurn, assistantTurn], options))
         {
             var savedCount = Math.Min(history.Count + 2, options.MaxTurns);
             _logger.LogDebug("session.history_saved {SessionIdPrefix} {TurnCount} {Timestamp}", SessionLogToken.For(activeSessionId), savedCount, DateTimeOffset.UtcNow);
@@ -129,6 +144,7 @@ public sealed class AgentService : IAgentService
     /// Determines which session this request belongs to and what history it starts from.
     /// </summary>
     private async Task<(string SessionId, IReadOnlyList<ConversationTurn> History)> ResolveSessionAsync(
+        SessionOwner owner,
         string? suppliedSessionId,
         DateTimeOffset now,
         CancellationToken cancellationToken)
@@ -140,12 +156,12 @@ public sealed class AgentService : IAgentService
         // spec.md:78). This also keeps caller-controlled text out of the Redis key space and out of
         // anything echoed back — the identifier is returned on the store-unavailable path and in the
         // 500 body, so it must be a value this service minted, not arbitrary input.
-        if (!IsWellFormed(suppliedSessionId))
+        if (!SessionIds.IsWellFormed(suppliedSessionId))
         {
             return (MintSession(now), []);
         }
 
-        var result = await _store.GetHistoryAsync(suppliedSessionId, cancellationToken);
+        var result = await _store.GetHistoryAsync(owner, suppliedSessionId, cancellationToken);
 
         switch (result.Outcome)
         {
@@ -168,13 +184,6 @@ public sealed class AgentService : IAgentService
     }
 
     /// <summary>
-    /// A session identifier is well formed only if this service could have minted it: a UUID in the
-    /// canonical hyphenated form, matching the opaque-token format the chat contract publishes.
-    /// </summary>
-    private static bool IsWellFormed([NotNullWhen(true)] string? sessionId) =>
-        !string.IsNullOrWhiteSpace(sessionId) && Guid.TryParseExact(sessionId, "D", out _);
-
-    /// <summary>
     /// Writes turns to the store using a token that is deliberately NOT the request's.
     /// </summary>
     /// <remarks>
@@ -186,8 +195,8 @@ public sealed class AgentService : IAgentService
     /// cheap, bounded, and worth completing after the caller has gone. "Bounded" means
     /// <c>Session:StoreTimeoutMilliseconds</c>. Returns whether the store confirmed the save.
     /// </remarks>
-    private Task<bool> PersistAsync(string sessionId, IReadOnlyList<ConversationTurn> turns, ConversationSessionOptions options) =>
-        _store.AppendTurnsAsync(sessionId, turns, options, CancellationToken.None);
+    private Task<bool> PersistAsync(SessionOwner owner, string sessionId, IReadOnlyList<ConversationTurn> turns, ConversationSessionOptions options) =>
+        _store.AppendTurnsAsync(owner, sessionId, turns, options, CancellationToken.None);
 
     private string MintSession(DateTimeOffset now)
     {

@@ -1,12 +1,5 @@
 using System.Net.Http.Json;
 using System.Text.Json;
-using MassTransit;
-using Microsoft.AspNetCore.Builder;
-using Microsoft.AspNetCore.Hosting.Server;
-using Microsoft.AspNetCore.Hosting.Server.Features;
-using Microsoft.Extensions.DependencyInjection;
-using NexusOps.AgentHost.Endpoints;
-using NexusOps.Contracts.Messages;
 
 namespace NexusOps.Tests.AgentHost;
 
@@ -14,43 +7,22 @@ namespace NexusOps.Tests.AgentHost;
 /// Feature 013 FR-007/FR-008/FR-011: pins both approval endpoints' 504 responses. The MassTransit
 /// in-memory harness has no consumer for either command, so the request client raises a genuine
 /// RequestTimeoutException at the real call site. Loopback only — no broker, no credentials.
+/// Feature 025: runs on <see cref="ApprovalTestHost"/>, so each call presents an approver token.
 /// </summary>
 public class ApprovalTimeoutTests : IAsyncLifetime
 {
-    private WebApplication _app = null!;
-    private HttpClient _http = null!;
+    private ApprovalTestHost _host = null!;
 
-    public async Task InitializeAsync()
-    {
-        var builder = WebApplication.CreateSlimBuilder();
-        builder.WebHost.UseSetting("urls", "http://127.0.0.1:0");
-        builder.Services.AddRouting();
-        builder.Services.AddLogging();
-        builder.Services.AddMassTransit(x =>
-        {
-            x.AddRequestClient<ApproveOrderAction>(RequestTimeout.After(ms: 300));
-            x.AddRequestClient<RejectOrderAction>(RequestTimeout.After(ms: 300));
-            x.UsingInMemory((ctx, cfg) => cfg.ConfigureEndpoints(ctx));
-        });
+    // No responders: the fake consumers receive the message and never answer, so each request
+    // raises a genuine RequestTimeoutException at the real call site.
+    public async Task InitializeAsync() =>
+        _host = await ApprovalTestHost.StartAsync(timeout: TimeSpan.FromMilliseconds(300));
 
-        _app = builder.Build();
-        _app.UseRouting();
-        _app.MapApprovalEndpoints();
-        await _app.StartAsync();
-
-        var address = _app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.First();
-        _http = new HttpClient { BaseAddress = new Uri(address) };
-    }
-
-    public async Task DisposeAsync()
-    {
-        _http.Dispose();
-        await _app.DisposeAsync();
-    }
+    public async Task DisposeAsync() => await _host.DisposeAsync();
 
     private async Task<(int Status, string Title, string Detail)> PostAsync(string action, Guid id)
     {
-        var response = await _http.PostAsync($"/api/approvals/{id}/{action}", content: null);
+        var response = await _host.PostAsync(action, id);
         var problem = await response.Content.ReadFromJsonAsync<JsonElement>();
         return ((int)response.StatusCode, problem.GetProperty("title").GetString()!, problem.GetProperty("detail").GetString()!);
     }

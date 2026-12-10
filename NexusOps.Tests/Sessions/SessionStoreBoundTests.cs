@@ -2,6 +2,7 @@ using System.Runtime.CompilerServices;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
+using NexusOps.AgentHost.Authentication;
 using NexusOps.AgentHost.Configuration;
 using NexusOps.AgentHost.Services;
 using NexusOps.Tests.AgentHost.ChatGuardrails;
@@ -11,6 +12,7 @@ namespace NexusOps.Tests.Sessions;
 /// <summary>021 FR-004, FR-005: every store call is bounded and never retried.</summary>
 public class SessionStoreBoundTests
 {
+    private static readonly SessionOwner Owner = SessionOwner.For(TestCallers.Alice);
     private static readonly TimeSpan Ceiling = TimeSpan.FromSeconds(3);
     private static readonly TimeSpan Guard = TimeSpan.FromSeconds(10);
 
@@ -39,7 +41,7 @@ public class SessionStoreBoundTests
         list.HangOn(SessionListOp.Read);
 
         var started = DateTime.UtcNow;
-        var result = await store.GetHistoryAsync("s").WaitAsync(Guard);
+        var result = await store.GetHistoryAsync(Owner, "s").WaitAsync(Guard);
 
         Assert.Equal(HistoryOutcome.Unavailable, result.Outcome);
         Assert.True(DateTime.UtcNow - started < Ceiling);
@@ -54,7 +56,7 @@ public class SessionStoreBoundTests
         list.HangOn(SessionListOp.Append);
 
         var started = DateTime.UtcNow;
-        var confirmed = await store.AppendTurnsAsync("s", [T("u")], options).WaitAsync(Guard);
+        var confirmed = await store.AppendTurnsAsync(Owner, "s", [T("u")], options).WaitAsync(Guard);
 
         Assert.False(confirmed);
         Assert.True(DateTime.UtcNow - started < Ceiling);
@@ -69,8 +71,9 @@ public class SessionStoreBoundTests
         list.HangOn(SessionListOp.Delete);
 
         var started = DateTime.UtcNow;
-        await store.DeleteSessionAsync("s").WaitAsync(Guard);
+        var confirmed = await store.DeleteSessionAsync(Owner, "s").WaitAsync(Guard);
 
+        Assert.False(confirmed);
         Assert.True(DateTime.UtcNow - started < Ceiling);
         AssertOneTimeout(logs);
         Assert.Equal(1, list.CallCount(SessionListOp.Delete));
@@ -84,9 +87,9 @@ public class SessionStoreBoundTests
         list.HangOn(SessionListOp.Append);
         list.HangOn(SessionListOp.Delete);
 
-        await store.GetHistoryAsync("s").WaitAsync(Guard);
-        await store.AppendTurnsAsync("s", [T("u")], options).WaitAsync(Guard);
-        await store.DeleteSessionAsync("s").WaitAsync(Guard);
+        await store.GetHistoryAsync(Owner, "s").WaitAsync(Guard);
+        await store.AppendTurnsAsync(Owner, "s", [T("u")], options).WaitAsync(Guard);
+        Assert.False(await store.DeleteSessionAsync(Owner, "s").WaitAsync(Guard));
         await Task.Delay(100);
 
         Assert.Equal(1, list.CallCount(SessionListOp.Read));
@@ -132,7 +135,7 @@ public class SessionStoreBoundTests
         var (store, list, _, options) = Create(50);
         list.HangOn(SessionListOp.Append);
 
-        Assert.False(await store.AppendTurnsAsync("s", [T("u")], options).WaitAsync(Guard));
+        Assert.False(await store.AppendTurnsAsync(Owner, "s", [T("u")], options).WaitAsync(Guard));
         list.FaultHung(marker);
         await Task.Delay(50);
     }
@@ -141,11 +144,11 @@ public class SessionStoreBoundTests
     public async Task AFoundRead_WhoseRefreshNeverAnswers_IsStillFound_WithinOneBound()
     {
         var (store, list, logs, options) = Create(50);
-        await store.AppendTurnsAsync("s", [T("u")], options);
+        await store.AppendTurnsAsync(Owner, "s", [T("u")], options);
         list.HangOn(SessionListOp.Refresh);
 
         var started = DateTime.UtcNow;
-        var result = await store.GetHistoryAsync("s").WaitAsync(Guard);
+        var result = await store.GetHistoryAsync(Owner, "s").WaitAsync(Guard);
 
         Assert.Equal(HistoryOutcome.Found, result.Outcome);
         Assert.True(DateTime.UtcNow - started < Ceiling);
@@ -157,11 +160,14 @@ public class SessionStoreBoundTests
     {
         var (store, _, logs, options) = Create(30000);
 
-        Assert.True(await store.AppendTurnsAsync("s", [T("u")], options).WaitAsync(Guard));
-        Assert.Equal(HistoryOutcome.Found, (await store.GetHistoryAsync("s").WaitAsync(Guard)).Outcome);
-        await store.DeleteSessionAsync("s").WaitAsync(Guard);
+        Assert.True(await store.AppendTurnsAsync(Owner, "s", [T("u")], options).WaitAsync(Guard));
+        Assert.Equal(HistoryOutcome.Found, (await store.GetHistoryAsync(Owner, "s").WaitAsync(Guard)).Outcome);
+        Assert.True(await store.DeleteSessionAsync(Owner, "s").WaitAsync(Guard));
 
-        Assert.Empty(logs.Entries);
+        // The one entry a healthy store may log: the confirmed deletion (025 D14).
+        var ended = Assert.Single(logs.Entries);
+        Assert.Equal("session.ended", ended.Message.Split(' ')[0]);
+        Assert.Equal(true, ended.State.First(p => p.Key == "Removed").Value);
     }
 
     [Fact]
@@ -170,11 +176,11 @@ public class SessionStoreBoundTests
         var (store, list, logs, options) = Create(50);
         foreach (var op in Enum.GetValues<SessionListOp>()) list.HangOn(op);
         var agent = FakeAgent.Echoing("hello");
-        var service = new AgentService(agent, store, Options.Create(options), NullLogger<AgentService>.Instance, NoOpDailyTokenBudget.Instance);
+        var service = new AgentService(agent, store, Options.Create(options), NullLogger<AgentService>.Instance, NoOpDailyTokenBudget.Instance, new CallerContext());
         var id = Guid.NewGuid().ToString();
 
         var started = DateTime.UtcNow;
-        var (response, sessionId, _) = await service.SendAsync("hi", id).WaitAsync(Guard);
+        var (response, sessionId, _) = await service.SendAsync("hi", id, TestCallers.Alice).WaitAsync(Guard);
 
         Assert.Equal("hello", response);
         Assert.Equal(id, sessionId);
@@ -190,7 +196,7 @@ public class SessionStoreBoundTests
         using var cts = new CancellationTokenSource(TimeSpan.FromMilliseconds(20));
 
         var started = DateTime.UtcNow;
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => store.GetHistoryAsync("s", cts.Token).WaitAsync(Guard));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => store.GetHistoryAsync(Owner, "s", cts.Token).WaitAsync(Guard));
 
         Assert.True(DateTime.UtcNow - started < Ceiling);
         Assert.Empty(logs.Entries);
@@ -205,8 +211,9 @@ public class SessionStoreBoundTests
         using var cts = new CancellationTokenSource(TimeSpan.FromMilliseconds(20));
 
         var started = DateTime.UtcNow;
-        await store.DeleteSessionAsync("s", cts.Token).WaitAsync(Guard);
+        var confirmed = await store.DeleteSessionAsync(Owner, "s", cts.Token).WaitAsync(Guard);
 
+        Assert.False(confirmed);
         Assert.True(DateTime.UtcNow - started < Ceiling);
         Assert.Empty(logs.Entries);
     }
