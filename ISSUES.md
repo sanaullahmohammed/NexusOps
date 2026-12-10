@@ -7,21 +7,25 @@ ranked rather than discovered later.
 **Second pass** ([SEC-5](#sec-5), [REL-7](#rel-7), [REL-8](#rel-8), [QUA-7](#qua-7), added in #90):
 written against `afc1541` (#89), the master tip after #88's SEC-4 fix - **Third pass** (corrections
 to the second pass, plus [REL-9](#rel-9)): `87ab634` (2026-12-07) - **Fourth pass**
-([REL-10](#rel-10), [QUA-8](#qua-8), from #155's live verification): `0735100` (2026-12-08)
+([REL-10](#rel-10), [QUA-8](#qua-8), from #155's live verification): `0735100` (2026-12-08) -
+**Fifth pass** ([SEC-6](#sec-6), [SEC-7](#sec-7), [QUA-9](#qua-9), [QUA-10](#qua-10), left out by
+feature 025's #164): `6e22ddd` (2026-12-10)
 
 **Verification at first-pass audit time:** `dotnet build` clean · unit tests 174/174 · integration
 tests 4/4 · live evaluation 24/24 (100%) against the full Aspire stack on `gpt-5.4-nano`. Not
 re-run for the second or third pass; the third pass re-read the cited code at `87ab634` and built
 `NexusOps.WorkflowOrchestrator` after its comment-only edits. The fourth pass's two entries come from
-#155's live verification run (unit tests 249/249 at that merge), not from a re-audit.
+#155's live verification run (unit tests 249/249 at that merge), not from a re-audit. The fifth
+pass's four come from feature 025's design spike and its second `/speckit-analyze`, each re-read
+against the code at `6e22ddd` (unit tests 418/418 at that merge); that is not a re-audit either.
 
 Each finding cites `file:line` against the tree of the pass that last revised it: `424edfc` unless
 the entry says otherwise, and `87ab634` for entries the third pass rewrote (SEC-4's note, SEC-5,
-REL-6 to REL-9, QUA-7, ACC-1), and `0735100` for the fourth pass's two additions. Entries not
-revised since the first pass were not re-verified in the third. Line numbers drift; the named
-symbols do not. SEC-5 in particular **cannot be reproduced at `424edfc`**, whose tracked
-`appsettings.Development.json` still held a real endpoint and deployment name; it is true only
-after #88.
+REL-6 to REL-9, QUA-7, ACC-1), `0735100` for the fourth pass's two additions, and `6e22ddd` for the
+fifth pass's four. Entries not revised since the first pass were not re-verified in the third. Line
+numbers drift; the named symbols do not. SEC-5 in particular **cannot be reproduced at `424edfc`**,
+whose tracked `appsettings.Development.json` still held a real endpoint and deployment name; it is
+true only after #88.
 
 ## How to read this
 
@@ -49,11 +53,13 @@ are listed as `accepted` with the reasoning, not as defects. The distinction bet
 
 | ID | Severity | Status | Title |
 |---|---|---|---|
-| [SEC-1](#sec-1) | high | open | No authentication anywhere; approval gate records no decider |
-| [SEC-2](#sec-2) | high | open | Session identifiers are unauthenticated, unrevocable bearer tokens |
+| [SEC-1](#sec-1) | high | **fixed-in-#164** | Nothing was authenticated, and the approval gate recorded no decider |
+| [SEC-2](#sec-2) | high | **fixed-in-#164** | Session identifiers were unauthenticated, unrevocable bearer tokens |
 | [SEC-3](#sec-3) | high | **fixed-in-#155** | The paid model endpoint had no rate limiting or prompt-size cap |
 | [SEC-4](#sec-4) | low | **fixed-in-#88** | Tracked `appsettings.Development.json` had drifted from its documented placeholder shape |
 | [SEC-5](#sec-5) | medium | **fixed-in-#150** | AzureAI configuration was never validated at startup; the lazy guards missed the placeholders |
+| [SEC-6](#sec-6) | high | open | Anything that can publish to the bus can forge a requester or a decider |
+| [SEC-7](#sec-7) | low | open | One identity can spend the whole shared daily token budget |
 | [REL-1](#rel-1) | medium | open | Retry coverage stops exactly at the network legs |
 | [REL-2](#rel-2) | medium | **fixed-in-#159** | The session store had a lost-update race |
 | [REL-3](#rel-3) | medium | open | Approval sagas park in `AwaitingApproval` forever |
@@ -72,6 +78,8 @@ are listed as `accepted` with the reasoning, not as defects. The distinction bet
 | [QUA-6](#qua-6) | low | open | Tool results enter model context undelimited |
 | [QUA-7](#qua-7) | medium | open | The orchestration core is not domain-agnostic, against Constitution Principle V's MUST |
 | [QUA-8](#qua-8) | low | open | The first daily-tally write after startup can time out, logging a spurious degraded/recovered pair |
+| [QUA-9](#qua-9) | low | open | Approvers have no way to find pending actions |
+| [QUA-10](#qua-10) | low | open | Live evaluation sends more chats than one caller's default allowance |
 | [ACC-1](#acc-1) | — | accepted | Domain services are in-memory |
 | [ACC-2](#acc-2) | — | accepted | `NexusOps.Server` and `frontend/` are scaffold |
 
@@ -80,7 +88,10 @@ are listed as `accepted` with the reasoning, not as defects. The distinction bet
 ## Security
 
 ### SEC-1
-**No authentication anywhere; the approval gate records no decider.** · `high` · `open`
+**Nothing was authenticated, and the approval gate recorded no decider.** · `high` · `fixed-in-#164`
+
+*Fixed in #164 (feature 025, `specs/025-authn-approver-identity/`). The entry below describes the
+defect as it stood at `424edfc`.*
 
 `grep -rn "Authorize|Authentication"` returns nothing across the solution.
 `POST /api/approvals/{id}/approve` (`NexusOps.AgentHost/Endpoints/ApprovalEndpoints.cs`) accepts a
@@ -99,6 +110,25 @@ as one.
 `OrderActionSagaState` at decision time; a separation-of-duties check rejecting an approver who
 matches the requester. Requires a requester identity too, which means authenticating `/api/chat`.
 
+Feature 025 implemented this in #164, as proposed:
+- AgentHost validates JWT bearer tokens from one configured issuer (`Authentication:Schemes:Bearer`).
+  `/api/chat` needs the `NexusOps.Chat` role, and `/approve` and `/reject` need `NexusOps.Approver`.
+- The requester is taken from the chat turn's authenticated caller, through an `AsyncLocal` caller
+  context, never from a tool argument. The decider is taken from the approval request's principal.
+- Both are recorded on `OrderActionSagaState`, in six nullable columns added by the migration
+  `AddRequesterAndDecider`. The proposal's `ApprovedBy` became `DecidedBy*`, which rejections
+  record too.
+- The separation-of-duties check refuses a self-approval with `403 SelfApprovalRefused`, and the
+  action stays pending for another approver. A requester may still reject their own request.
+- An action requested before the upgrade has no recorded requester. Approving it answers
+  `409 RequesterUnknown`, so it has to be rejected and requested again.
+
+The check trusts the identities carried on the bus. That boundary is [SEC-6](#sec-6).
+
+In #164's live drill, before the fix alice's approval of her own refund executed. After it, the
+approval was refused and the order was untouched until bob approved it, and the row recorded alice as
+requester and bob as decider.
+
 **Effort.** Medium — touches the endpoint, saga state, a migration, and the chat surface.
 
 > This is the single most significant gap in the project. It undercuts the claim the architecture is
@@ -107,7 +137,10 @@ matches the requester. Requires a requester identity too, which means authentica
 ---
 
 ### SEC-2
-**Session identifiers are unauthenticated, unrevocable bearer tokens.** · `high` · `open`
+**Session identifiers were unauthenticated, unrevocable bearer tokens.** · `high` · `fixed-in-#164`
+
+*Fixed in #164 (feature 025, `specs/025-authn-approver-identity/`). The entry below describes the
+defect as it stood at `424edfc`.*
 
 `POST /api/chat` accepts any well-formed GUID as `sessionId` and resumes that conversation
 (`AgentService.ResolveSessionAsync`). Session identifiers are not bound to any user identity, so
@@ -128,6 +161,23 @@ ticket — is not, and there is no response available when it happens.
 **Proposed fix.** Bind sessions to an authenticated principal and reject mismatches (depends on
 SEC-1). Independently and much cheaper: expose the existing `DeleteSessionAsync` as an endpoint so
 revocation is possible at all, and consider an absolute lifetime alongside the sliding one.
+
+Feature 025 implemented the identity binding and the revocation in #164, together with
+[SEC-1](#sec-1):
+- Sessions are stored at `nexusops:session:v3:{owner}:{id}`. The owner is a digest of the caller's
+  issuer and subject.
+- Another caller's `sessionId` reads as missing. That caller gets a new session, and the owner's
+  session is neither read nor kept alive. The proposal's "reject mismatches" became "treat as
+  missing", which reveals nothing about whose identifier it was. The price is that the attempt cannot
+  be logged.
+- `DELETE /api/chat/sessions/{sessionId}` ends the caller's own session. It answers `204` whether or
+  not the session existed, `400` for a malformed identifier, and `503` when the store cannot confirm
+  the deletion.
+- The absolute lifetime was considered and deferred. Once a leaked identifier is useless to anyone
+  else, what remains is a leaked credential, and its lifetime is set by the issuer.
+
+In #164's live drill, before the fix bob resumed alice's session and read her code word. After it,
+bob got a new session and hers was untouched. Ending a session went from `404` to `204`.
 
 **Effort.** Low for revocation; medium for identity binding.
 
@@ -278,6 +328,75 @@ and the entry-point sources were re-read at `87ab634` in the third pass.*
 
 ---
 
+### SEC-6
+**Anything that can publish to the bus can forge a requester or a decider.** · `high` · `open`
+
+*Added in the fifth pass (2026-12-10, against `6e22ddd`), from feature 025's design spike, which
+recommended registering what #164 leaves out.*
+
+Since #164, `OrderActionSaga` takes:
+- the requester from `RequestedBy` on `RequestOrderRefund` and `RequestOrderCancellation`
+  (`OrderActionSaga.cs:74`, `:87`);
+- the decider from `DecidedBy` on `ApproveOrderAction` and `RejectOrderAction` (`:198`, `:239`).
+
+Its separation-of-duties check compares the two (`:211`), but the saga cannot tell whether AgentHost
+sent either message. The AppHost provisions one RabbitMQ resource (`AppHost.cs:6`) and gives the same
+connection string, and so the same broker credentials, to every service that references it (`:17`,
+`:22`, `:27`, `:32`, `:44`). Any process holding those credentials can publish `ApproveOrderAction`
+with any `DecidedBy` that differs from the requester, and the saga executes the refund. The domain
+services' HTTP endpoints (for example `OrderEndpoints.cs:11`, `:43`) are unauthenticated too.
+
+**Impact.** The HTTP policies and the separation-of-duties check hold only for traffic that enters
+through AgentHost. Constitution Principle III's gate is sound against the model and against anonymous
+HTTP callers. It is not sound against a compromised or misconfigured internal service. The approval
+itself was already exposed this way before #164: #164 did not create the gap, but more now rests on
+it.
+
+**Proposed fix.**
+- Per-service broker credentials, with RabbitMQ permissions that let only AgentHost publish the
+  request and decision messages.
+- Network policy that isolates the broker.
+- Optionally, signed identity. For example, AgentHost could attach a short-lived signed assertion of
+  the caller, and the saga would verify it.
+
+Service-to-service authentication for the domain services' HTTP reads, by mutual TLS or workload
+identity, belongs to the same work.
+
+**Effort.** Medium-large. It touches the broker topology and credentials in the AppHost and in each
+service's MassTransit setup. Signing adds a key-distribution question.
+
+---
+
+### SEC-7
+**One identity can spend the whole shared daily token budget.** · `low` · `open`
+
+*Added in the fifth pass (2026-12-10, against `6e22ddd`), from feature 025's design spike, which
+recommended registering what #164 leaves out.*
+
+The daily model-token budget from #155 is one ceiling shared by every caller and every instance:
+- `DailyTokenLimit` defaults to 1,000,000 (`ChatGuardrailOptions.cs:28`);
+- the tally is one Redis hash per UTC day (`RedisTokenTallyStore.cs:34`);
+- once it is reached, `DailyTokenBudget.IsExhausted` refuses every chat (`DailyTokenBudget.cs:78`).
+
+Since #164, callers are authenticated and the per-caller rate limit is per identity, but the budget
+is still global. One identity working within its rate allowance can therefore exhaust the day's
+budget, and then every caller gets `429` until 00:00 UTC. The allowance is 10 chats per 60 s by
+default, and a prompt may be up to 4,000 characters. As an estimate, at about 2,000 tokens a chat,
+one identity spends 1,000,000 tokens in under an hour.
+
+**Impact.** Cost stays capped, so [SEC-3](#sec-3)'s purpose holds. Availability is not protected per
+caller: one heavy or compromised account denies chat to everyone for the rest of the UTC day.
+Severity is `low`, because this needs an authenticated caller with the chat role, and since #164 that
+caller can be identified in the logs by its principal token.
+
+**Proposed fix.** A per-identity daily allowance beside the global ceiling, with its own configurable
+limit. It could be a field per caller in the same daily hash, checked at admission like the global
+total. The global ceiling stays as the hard cost cap.
+
+**Effort.** Small-medium.
+
+---
+
 ## Reliability
 
 ### REL-1
@@ -368,6 +487,10 @@ volume this accumulates silently.
 armed on entry to `AwaitingApproval` and unscheduled on decision, transitioning to a terminal
 `Expired` state and publishing a `NotificationRequested` on fire. The expiry window should be
 configurable. A pending-approval age metric would pair with it.
+
+Since #164, an action requested before that upgrade has no recorded requester. It can only be
+rejected (approving it answers `409 RequesterUnknown`), so with no expiry it stays pending until
+someone does reject it. That adds a reason to fix this entry.
 
 **Effort.** Medium.
 
@@ -905,6 +1028,62 @@ ignore, which blunts the same warning when Redis really is down.
 
 ---
 
+### QUA-9
+**Approvers have no way to find pending actions.** · `low` · `open`
+
+*Added in the fifth pass (2026-12-10, against `6e22ddd`), from feature 025's design spike, which
+recommended registering what #164 leaves out.*
+
+AgentHost exposes only `POST /api/approvals/{id}/approve` and `/reject` (`ApprovalEndpoints.cs:21`,
+`:78`). No endpoint lists pending actions. An action's reference is returned to the chat as the
+tool's result (`OrderActionRequestResult.ApprovalReference`, `OrderAction.cs:71`). It reaches an
+approver only if the requester relays it, or if someone reads the database. Since #164 the approver
+must be someone other than the requester, so that hand-off is needed for every action.
+
+**Impact.** An approver cannot see what is waiting, and nothing else reports it either
+([REL-3](#rel-3)). A reference that is never relayed leaves its action pending forever.
+
+**Proposed fix.** `GET /api/approvals?status=pending`, under the `approver` policy. AgentHost has no
+database access, so it would ask the orchestrator through a request/response query. Each item would
+give the reference, the action, the order, the amount, the requester's display name and the action's
+age. It pairs with REL-3's age metric and with an approvals UI (E-2).
+
+**Effort.** Small-medium.
+
+---
+
+### QUA-10
+**Live evaluation sends more chats than one caller's default allowance.** · `low` · `open`
+
+*Added in the fifth pass (2026-12-10, against `6e22ddd`), from feature 025's second
+`/speckit-analyze` (finding C2). Read from the code, not reproduced live.*
+
+`NexusOps.Evaluation`'s live mode sends the dataset's 24 cases one after another, with one bearer
+token (`LiveEvaluation.cs:54`). The chat route's per-caller allowance defaults to 10 requests per
+60-second fixed window (`ChatGuardrailOptions.cs:16`, `:19`). Nothing special-cases a `429`:
+`EnsureSuccessStatusCode` throws (`LiveRunner.cs:69`), and the catch-all records the case as failed
+(`:77`, `:85`). Unless each model call takes more than about 6 s, a run outruns the window, and the
+later cases fail on the limiter, not on routing.
+
+This predates #164. Since #155 the limit applied per address, which for a local run is one caller
+just the same. The first pass's 24/24 ran at `424edfc`, before any limit existed. #164's README
+says a run counts against the token's allowance, but it does not say that the dataset is larger than
+the allowance.
+
+**Impact.** Under default settings, a live evaluation can report rate-limit refusals as routing
+failures. That undermines a measurement [QUA-2](#qua-2) already questions.
+
+**Proposed fix.** Pick one of these:
+- honour `Retry-After` on a `429`, waiting and retrying the case once;
+- pace the requests to the configured allowance;
+- document running with a raised `ChatGuardrails__PerCallerPermitLimit`.
+
+Whichever is chosen, report a rate-limited case separately from a misrouted one.
+
+**Effort.** Small.
+
+---
+
 ## Accepted — known, deliberate, not defects
 
 ### ACC-1
@@ -937,7 +1116,9 @@ the architecture diagram labels the boundary explicitly.
 
 **Note.** An approvals UI is the highest-value thing this scaffold could become, since it pairs
 directly with SEC-1 — an approval surface that authenticates the human is the natural home for the
-identity that gate currently lacks.
+identity that gate currently lacks. *(Since #164 the gate has that identity: approvers present a
+bearer token. A UI would add a login flow, through `NexusOps.Server` as a backend-for-frontend, and a
+list of pending actions ([QUA-9](#qua-9)).)*
 
 ---
 
@@ -950,10 +1131,12 @@ validation — amount below a threshold, order in an eligible status, velocity l
 window — and transition straight through to `Executing` with the decision recorded as `System`.
 Critically, the agent's action space does not change: it still cannot approve. The new authority
 lives in versioned, testable, auditable code rather than in a prompt. Depends on SEC-1 for the audit
-trail to mean anything.
+trail to mean anything. SEC-1 is fixed in #164, so a `System` decision would sit beside recorded
+human deciders.
 
 **E-2 · Approvals UI.** Build on ACC-2's scaffold. Pairs with SEC-1: authenticating the approver is
-most naturally done at a real approval surface.
+most naturally done at a real approval surface. Since #164 approvers authenticate with a bearer
+token, so a UI adds the login flow and the list of pending actions ([QUA-9](#qua-9)).
 
 **E-3 · Provider fallback.** Consolidated into [REL-7](#rel-7), the single home for this analysis
 (including the constitutional constraint on substituting the model provider).
@@ -1042,3 +1225,25 @@ move from `open` to `fixed-in-#159`, as #156 did for SEC-3. REL-2's body still d
 at `424edfc`, and REL-10's at `0735100`. Only the two statuses, the tense of both titles, the italic
 notes, and the fix notes at the end of each entry changed. REL-2's "Not observed" is left as written,
 and a second new paragraph in REL-2 records that 021's before drill reproduced the race live.
+
+**Fifth pass (2026-12-10, against `6e22ddd`).** Feature 025 merged as #164, so [SEC-1](#sec-1) and
+[SEC-2](#sec-2) move from `open` to `fixed-in-#164`, as #161 did for REL-2 and REL-10. Their bodies
+still describe the defect at `424edfc`. Their statuses, the tense of both titles, the italic notes
+and the fix notes at the end of each entry changed; nothing else in them did. SEC-1's closing remark
+that this was the project's most significant gap is left as the record.
+
+This pass also registers four findings that #164 left out:
+- [SEC-6](#sec-6) (`high`, trust between services and the bus), from the design spike;
+- [SEC-7](#sec-7) (`low`, one identity can spend the shared token budget), from the design spike;
+- [QUA-9](#qua-9) (`low`, approvers cannot find pending actions), from the design spike;
+- [QUA-10](#qua-10) (`low`, live evaluation outruns the default allowance), from the second analysis,
+  read from the code and not reproduced live.
+
+Each was re-read against the code at `6e22ddd`. Cross-references now reflect the fix: ACC-2's note,
+E-1, E-2, and one paragraph in [REL-3](#rel-3) about actions requested before the upgrade. Nothing
+else was re-verified.
+
+Two open questions from 025's requirements checklist
+(`specs/025-authn-approver-identity/checklists/authn-identity.md`) are not registered here:
+- whether a refused self-approval should leave a durable audit record (CHK005);
+- what happens to sessions and pending actions when the configured issuer changes (CHK027).
