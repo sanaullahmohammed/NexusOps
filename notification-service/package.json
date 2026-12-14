@@ -10,10 +10,10 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "amqplib": "^2.2.1"
+    "amqplib": "^2.4.3"
   },
   "devDependencies": {
-    "@types/node": "^26.6.6",
+    "@types/node": "^26.6.12",
     "typescript": "^7.0.2"
   }
 }
