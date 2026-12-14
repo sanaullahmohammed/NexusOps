@@ -8,9 +8,9 @@
 
   <ItemGroup>
     <PackageReference Include="Aspire.RabbitMQ.Client" Version="13.6.5" />
-    <PackageReference Include="MassTransit" Version="8.5.12" />
-    <PackageReference Include="MassTransit.RabbitMQ" Version="8.5.12" />
-    <PackageReference Include="MassTransit.EntityFrameworkCore" Version="8.5.12" />
+    <PackageReference Include="MassTransit" Version="8.5.13" />
+    <PackageReference Include="MassTransit.RabbitMQ" Version="8.5.13" />
+    <PackageReference Include="MassTransit.EntityFrameworkCore" Version="8.5.13" />
     <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" Version="10.0.4" />
     <PackageReference Include="Aspire.Npgsql.EntityFrameworkCore.PostgreSQL" Version="13.6.5" />
     <!-- Keep the runtime EF Core at the Design package's version. Design is PrivateAssets=all, so
