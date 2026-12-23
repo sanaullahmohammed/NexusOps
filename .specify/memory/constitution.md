@@ -1,18 +1,27 @@
 <!--
 SYNC IMPACT REPORT
 ==================
-Version change: (template) → 1.0.0
-Modified principles: N/A — initial ratification from blank template
-Added sections:
-  - Core Principles (I–VI)
-  - Tech Stack Constraints
-  - Development Workflow
-  - Governance
-Templates updated:
-  - .specify/templates/plan-template.md ✅ Constitution Check gates documented below
-  - .specify/templates/spec-template.md ✅ No structural changes required
-  - .specify/templates/tasks-template.md ✅ No structural changes required
+Version change: 1.0.0 → 2.0.0 (MAJOR: Principle V is redefined, and one of its MUSTs is removed)
+Motivation: Principle V required the whole orchestration core to be domain-agnostic, and said that a
+  new domain MUST NOT require changes to it. The code never met that (ISSUES.md QUA-7; CLAUDE.md
+  "Flagged: Constitution Tensions" #5). On 2026-12-23 the maintainer chose to describe the seam that
+  exists rather than refactor the core for a second domain.
+Modified principles:
+  - V. Domain Pluggability → V. Domain Isolation
+Added sections: none
+Removed sections: none
+Wording changed to match Principle V:
+  - Tech Stack Constraints: "Domain packs MAY" → "Domain code MAY"
+  - Development Workflow: the Principle V gate
+Templates:
+  - .specify/templates/plan-template.md ✅ Principle V gate updated
+  - .specify/templates/spec-template.md ✅ No change required
+  - .specify/templates/tasks-template.md ✅ No change required
+Runtime guidance:
+  - CLAUDE.md ✅ overview, design decisions, constitution version, tensions 4 and 5
+  - README.md ✅ introduction, design decisions
 Deferred TODOs: none
+Earlier versions: 1.0.0 (2026-05-28), initial ratification
 -->
 
 # NexusOps Constitution
@@ -64,16 +73,30 @@ via MassTransit). Direct HTTP calls from saga code to domain services are prohib
 - The Notification Service (Node.js) MUST interoperate with MassTransit's wire protocol (AMQP)
   to remain part of the same message fabric.
 
-### V. Domain Pluggability
+### V. Domain Isolation
 
-The orchestration core — `NexusOps.AppHost`, `NexusOps.AgentHost`, and
-`NexusOps.WorkflowOrchestrator` — MUST remain domain-agnostic.
+The orchestration core is `NexusOps.AppHost`, `NexusOps.AgentHost` and
+`NexusOps.WorkflowOrchestrator`. It carries one domain, E-Commerce Operations, and only in its
+**composition layer**. All other code in the core MUST be domain-agnostic: it MUST NOT name a domain
+concept, such as an order, a SKU or a refund.
 
-- Domain-specific code (service implementations, tool definitions, seed data, agent instructions)
-  MUST be isolated so it can be swapped without modifying the orchestration core.
-- New domain packs MUST be additive: adding a domain MUST NOT require changes to AppHost,
-  AgentHost, or WorkflowOrchestrator internals.
-- The E-Commerce Operations domain is a sample pack, not a core dependency.
+- The composition layer is:
+  - in AppHost, `AppHost.cs` and the project references;
+  - in AgentHost, `Program.cs`, the bus registration, the tool classes and their registration, the
+    approval endpoints, and the agent instructions;
+  - in WorkflowOrchestrator, `Program.cs`, the bus registration, and the saga folders with their
+    migrations.
+- The shared libraries `NexusOps.Messaging` and `NexusOps.ServiceDefaults` MUST be domain-agnostic.
+- Service implementations, message contracts, seed data and evaluation cases MUST live outside the
+  core.
+- Adding or replacing a domain MAY change the composition layer. It MUST NOT require changes to any
+  other code in the core, or to those shared libraries.
+
+**Rationale**: a domain that plugs in without core changes needs its tools, instructions, approval
+endpoints and sagas supplied from outside the core. That seam was never built, and it only pays off
+with a second domain. This principle protects what is already reusable (authentication, sessions,
+guardrails, bus wiring) and keeps domain code where a reader expects it. Revisit it before adding a
+second domain.
 
 ### VI. Observability First
 
@@ -103,7 +126,7 @@ without a constitution amendment:
 | Frontend | React 19 + Vite + TypeScript |
 | Observability | OpenTelemetry (via Aspire ServiceDefaults) |
 
-Domain packs MAY introduce additional libraries provided they do not conflict with the above.
+Domain code MAY introduce additional libraries provided they do not conflict with the above.
 
 ## Development Workflow
 
@@ -116,7 +139,7 @@ Domain packs MAY introduce additional libraries provided they do not conflict wi
   - [ ] Are all new domain capabilities expressed as curated tool definitions (Principle II)?
   - [ ] Do any mutations route through an approval-gated saga (Principle III)?
   - [ ] Does saga-to-service communication use AMQP only (Principle IV)?
-  - [ ] Is the orchestration core left domain-agnostic (Principle V)?
+  - [ ] Does domain code in the core stay in the composition layer (Principle V)?
   - [ ] Are health checks and OTEL wired for any new service (Principle VI)?
 - Commit messages MUST follow Conventional Commits (`type(scope): description`).
 - Branch names MUST follow the spec-kit sequential numbering convention (`###-short-name`).
@@ -137,4 +160,4 @@ stated principle, the constitution governs.
 - Complexity that violates a principle MUST be justified in the plan's Complexity Tracking table.
 - The constitution is the authoritative runtime guidance file referenced by `CLAUDE.md`.
 
-**Version**: 1.0.0 | **Ratified**: 2026-05-28 | **Last Amended**: 2026-05-28
+**Version**: 2.0.0 | **Ratified**: 2026-05-28 | **Last Amended**: 2026-12-23

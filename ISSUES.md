@@ -10,7 +10,9 @@ to the second pass, plus [REL-9](#rel-9)): `87ab634` (2026-12-07) - **Fourth pas
 ([REL-10](#rel-10), [QUA-8](#qua-8), from #155's live verification): `0735100` (2026-12-08) -
 **Fifth pass** ([SEC-6](#sec-6), [SEC-7](#sec-7), [QUA-9](#qua-9), [QUA-10](#qua-10), left out by
 feature 025's #164): `6e22ddd` (2026-12-10) - **Sixth pass** ([SEC-8](#sec-8), [SEC-9](#sec-9),
-[REL-11](#rel-11), left out by feature 028's #166): `93c0710` (2026-12-10)
+[REL-11](#rel-11), left out by feature 028's #166): `93c0710` (2026-12-10) - **Seventh pass**
+([REL-12](#rel-12), from feature 030's #177): `04ddef8` (2026-12-23) - **Acceptance pass** (fifteen
+entries accepted, [QUA-11](#qua-11) added): `b6571b7` (2026-12-23)
 
 **Verification at first-pass audit time:** `dotnet build` clean · unit tests 174/174 · integration
 tests 4/4 · live evaluation 24/24 (100%) against the full Aspire stack on `gpt-5.4-nano`. Not
@@ -20,12 +22,15 @@ re-run for the second or third pass; the third pass re-read the cited code at `8
 pass's four come from feature 025's design spike and its second `/speckit-analyze`, each re-read
 against the code at `6e22ddd` (unit tests 418/418 at that merge); that is not a re-audit either. The
 sixth pass's three come from feature 028's design spike and implementation, read against the code at
-`93c0710` (unit tests 530/530 and integration tests 26/26 at that merge).
+`93c0710` (unit tests 530/530 and integration tests 26/26 at that merge). The seventh pass's one new
+entry comes from feature 030's design and live drill, read against the code at `04ddef8` (unit tests
+635/635 and integration tests 30/30 at that merge). The acceptance pass checked, at `b6571b7`, the
+facts its reasons rest on, and nothing else.
 
 Each finding cites `file:line` against the tree of the pass that last revised it: `424edfc` unless
 the entry says otherwise, and `87ab634` for entries the third pass rewrote (SEC-4's note, SEC-5,
 REL-6 to REL-9, QUA-7, ACC-1), `0735100` for the fourth pass's two additions, `6e22ddd` for the
-fifth pass's four, and `93c0710` for the sixth pass's three. Entries not revised since the first pass were not re-verified in the third. Line
+fifth pass's four, `93c0710` for the sixth pass's three, and `04ddef8` for the seventh pass's one. Entries not revised since the first pass were not re-verified in the third. Line
 numbers drift; the named symbols do not. SEC-5 in particular **cannot be reproduced at `424edfc`**,
 whose tracked `appsettings.Development.json` still held a real endpoint and deployment name; it is
 true only after #88.
@@ -48,7 +53,8 @@ meaningful for the work it actually governs.
 
 **Scope note.** NexusOps is a proof-of-concept. Several items below are inherent to that scope and
 are listed as `accepted` with the reasoning, not as defects. The distinction between *scoped* and
-*incomplete* is maintained deliberately throughout.
+*incomplete* is maintained deliberately throughout. Since the acceptance pass, `accepted` also covers
+real gaps that a demo can live with; each says why, and when to reopen it.
 
 ---
 
@@ -62,30 +68,32 @@ are listed as `accepted` with the reasoning, not as defects. The distinction bet
 | [SEC-4](#sec-4) | low | **fixed-in-#88** | Tracked `appsettings.Development.json` had drifted from its documented placeholder shape |
 | [SEC-5](#sec-5) | medium | **fixed-in-#150** | AzureAI configuration was never validated at startup; the lazy guards missed the placeholders |
 | [SEC-6](#sec-6) | high | **fixed-in-#166** | Anything that could publish to the bus could forge a requester or a decider |
-| [SEC-7](#sec-7) | low | open | One identity can spend the whole shared daily token budget |
-| [SEC-8](#sec-8) | medium | open | The domain services' HTTP reads are anonymous inside the network |
-| [SEC-9](#sec-9) | medium | open | The broker is reachable from the whole network, over plain AMQP |
-| [REL-1](#rel-1) | medium | open | Retry coverage stops exactly at the network legs |
+| [SEC-7](#sec-7) | low | accepted | One identity can spend the whole shared daily token budget |
+| [SEC-8](#sec-8) | medium | accepted | The domain services' HTTP reads are anonymous inside the network |
+| [SEC-9](#sec-9) | medium | accepted | The broker is reachable from the whole network, over plain AMQP |
+| [REL-1](#rel-1) | medium | accepted | Retry coverage stops exactly at the network legs |
 | [REL-2](#rel-2) | medium | **fixed-in-#159** | The session store had a lost-update race |
 | [REL-3](#rel-3) | medium | open | Approval sagas park in `AwaitingApproval` forever |
-| [REL-4](#rel-4) | medium | open | Compensation failure is silent — no dead-letter, no alert |
-| [REL-5](#rel-5) | medium | open | No idempotency keys on mutation legs |
-| [REL-6](#rel-6) | medium | open | No signal on model-provider reachability |
-| [REL-7](#rel-7) | medium | open | The model provider is an unmitigated single point of failure for the chat surface |
+| [REL-4](#rel-4) | medium | **fixed-in-#177** | Compensation failure was silent — no dead-letter, no alert |
+| [REL-5](#rel-5) | medium | **fixed-in-#177** | Mutation legs had no idempotency keys |
+| [REL-6](#rel-6) | medium | accepted | No signal on model-provider reachability |
+| [REL-7](#rel-7) | medium | accepted | The model provider is an unmitigated single point of failure for the chat surface |
 | [REL-8](#rel-8) | — | accepted | Approval and tool calls block an HTTP request on a saga round-trip |
 | [REL-9](#rel-9) | medium | **fixed-in-#150** | `/approve`'s timeout response claimed an unconfirmed approval was recorded |
 | [REL-10](#rel-10) | low | **fixed-in-#159** | A stalled Redis added its client timeout to every chat, on the request path |
-| [REL-11](#rel-11) | low | open | `CompensateOrderMutation` accepts any target status |
-| [QUA-1](#qua-1) | medium | open | Nothing tests the system prompt's behavioural constraints |
-| [QUA-2](#qua-2) | medium | open | Evaluation dataset is saturated |
-| [QUA-3](#qua-3) | low | open | Nine hardcoded timeouts, none configurable |
-| [QUA-4](#qua-4) | low | open | History trimming is turn-counted, not token-counted |
-| [QUA-5](#qua-5) | low | open | `notification-service` and `frontend` have no tests |
-| [QUA-6](#qua-6) | low | open | Tool results enter model context undelimited |
-| [QUA-7](#qua-7) | medium | open | The orchestration core is not domain-agnostic, against Constitution Principle V's MUST |
-| [QUA-8](#qua-8) | low | open | The first daily-tally write after startup can time out, logging a spurious degraded/recovered pair |
+| [REL-11](#rel-11) | low | **fixed-in-#177** | `CompensateOrderMutation` accepted any target status |
+| [REL-12](#rel-12) | medium | open | An approved action whose execution never completes stays `Executing` forever |
+| [QUA-1](#qua-1) | medium | accepted | Nothing tests the system prompt's behavioural constraints |
+| [QUA-2](#qua-2) | medium | accepted | Evaluation dataset is saturated |
+| [QUA-3](#qua-3) | low | accepted | Nine hardcoded timeouts, none configurable |
+| [QUA-4](#qua-4) | low | accepted | History trimming is turn-counted, not token-counted |
+| [QUA-5](#qua-5) | low | accepted | `notification-service` and `frontend` have no tests |
+| [QUA-6](#qua-6) | low | accepted | Tool results enter model context undelimited |
+| [QUA-7](#qua-7) | medium | accepted | The orchestration core is not domain-agnostic; Constitution Principle V required it until 2.0.0 |
+| [QUA-8](#qua-8) | low | accepted | The first daily-tally write after startup can time out, logging a spurious degraded/recovered pair |
 | [QUA-9](#qua-9) | low | open | Approvers have no way to find pending actions |
-| [QUA-10](#qua-10) | low | open | Live evaluation sends more chats than one caller's default allowance |
+| [QUA-10](#qua-10) | low | accepted | Live evaluation sends more chats than one caller's default allowance |
+| [QUA-11](#qua-11) | low | open | `/reject` accepts a reason and drops it |
 | [ACC-1](#acc-1) | — | accepted | Domain services are in-memory |
 | [ACC-2](#acc-2) | — | accepted | `NexusOps.Server` and `frontend/` are scaffold |
 
@@ -394,10 +402,30 @@ are [SEC-8](#sec-8).
 AgentHost or a leak of AgentHost's broker credential: either can still submit requests and decisions in
 any caller's name, because the saga trusts the identities AgentHost states.
 
+**Correction (#177, feature 030).** #166's rights were measured against application publishes. They
+missed two broker operations that MassTransit performs for a failed message, so failed messages looped
+instead of being set aside:
+- **Publishing the fault.** MassTransit publishes a `Fault<T>`, or a `ReceiveFault` for a message it
+  cannot deserialise. No participant may configure those exchanges, so the broker refused the publish
+  with `access_refused` and closed the channel. The message stayed in its queue and was redelivered
+  about every 20 to 26 s. In the live drill, one undeserialisable `BeginOrderActionExecution` made an
+  approval answer `504`.
+- **Moving it to `<endpoint>_error`.** The move binds the queue to the `_error` exchange, and RabbitMQ
+  allows a bind only with read on its source exchange. No participant had that right, so a failed
+  request looped until its time-to-live expired, and ended in neither queue.
+
+#177 fixed both, with no new publisher and no right on another participant's names. The four MassTransit
+participants that own consumer endpoints (`workflow-orchestrator`, `order-service`, `inventory-service`,
+`product-service`) gained read on their own `<endpoint>_error` and `<endpoint>_skipped` names, and each of
+their receive endpoints sets `PublishFaults = false`. A request's fault still reaches its caller, because
+it carries a response address. In the same drill after the fix, the message was set aside in
+`OrderActionExecution_error`, the approval answered `Executed` in 0.19 s, and the broker logged no
+`access_refused` in the whole run.
+
 ---
 
 ### SEC-7
-**One identity can spend the whole shared daily token budget.** · `low` · `open`
+**One identity can spend the whole shared daily token budget.** · `low` · `accepted`
 
 *Added in the fifth pass (2026-12-10, against `6e22ddd`), from feature 025's design spike, which
 recommended registering what #164 leaves out.*
@@ -424,10 +452,14 @@ total. The global ceiling stays as the hard cost cap.
 
 **Effort.** Small-medium.
 
+**Accepted (2026-12-23).** Not needed for a demo, because the presenter mints every token, so there is
+nobody else to lock out. The shared limit still caps the cost. **Reopen if** several people share one
+instance.
+
 ---
 
 ### SEC-8
-**The domain services' HTTP reads are anonymous inside the network.** · `medium` · `open`
+**The domain services' HTTP reads are anonymous inside the network.** · `medium` · `accepted`
 
 *Added in the sixth pass (against `93c0710`), split out of SEC-6's proposed fix when #166 closed the bus
 side.*
@@ -446,10 +478,15 @@ each domain service accepting only AgentHost and the orchestrator's consumers.
 **Effort.** Medium. It touches each domain service and AgentHost's HTTP clients, and needs a local story
 that keeps `dotnet run --project NexusOps.AppHost` setup-free.
 
+**Accepted (2026-12-23).** Not needed for a demo, because the services listen only on the presenter's
+own machine and serve made-up data ([ACC-1](#acc-1)). On the integration tests' topology, all three
+listened on `127.0.0.1` and `[::1]` and nowhere else. **Reopen if** they run anywhere else, or hold real
+data.
+
 ---
 
 ### SEC-9
-**The broker is reachable from the whole network, over plain AMQP.** · `medium` · `open`
+**The broker is reachable from the whole network, over plain AMQP.** · `medium` · `accepted`
 
 *Added in the sixth pass (against `93c0710`), from SEC-6's "network policy" bullet, which #166 deferred.*
 
@@ -468,12 +505,16 @@ both from the platform (a Kubernetes `NetworkPolicy`, a managed broker's TLS end
 **Effort.** Medium. TLS for the local AppHost needs a development certificate flow, as the HTTPS
 health checks already do.
 
+**Accepted (2026-12-23).** Not needed for a demo, because the broker's traffic never leaves the
+presenter's machine. On the integration tests' topology, the RabbitMQ container's ports were published
+on `127.0.0.1` only. **Reopen if** the broker or any participant runs on another machine.
+
 ---
 
 ## Reliability
 
 ### REL-1
-**Retry coverage stops exactly at the network legs.** · `medium` · `open`
+**Retry coverage stops exactly at the network legs.** · `medium` · `accepted`
 
 `NexusOps.WorkflowOrchestrator/Program.cs:27` configures
 `cfg.UseMessageRetry(r => r.Intervals(50, 100, 200, 500))`, and it is aimed deliberately — the
@@ -501,12 +542,24 @@ is what makes partial degradation work at all, and it is load-bearing for the `N
 `Unavailable` distinction. A retry cannot simply be introduced by removing the catch. The fix is a
 bounded retry *inside* the leg helpers, before the exception is converted to a status.
 
+**Since #177 (feature 030), the mutation legs are idempotent.** The order and stock legs recognise a
+repeat by the action's reference ([REL-5](#rel-5)), so asking an uncertain leg again is safe: it answers
+what the first run did. #177 deliberately did not add the retry. A leg that times out ends the action
+`RequiresReconciliation`. What remains here is the retry itself and its budget, because every extra
+attempt lengthens the worst case that [QUA-3](#qua-3)'s hardcoded timeouts allow for.
+
 **Proposed fix.** Retry with jitter inside `GetOrderFindingAsync` / `GetInventoryFindingAsync` /
 `GetProductFindingAsync` and the execution-leg equivalents, bounded so the outer client timeout still
 dominates (see QUA-3 — the timeout budget must be re-derived if retries are added). Consider a
 circuit breaker per downstream service.
 
 **Effort.** Medium — the timeout budget is the harder half.
+
+**Accepted (2026-12-23).** Not needed for a demo, because a brief network failure is unlikely on one
+machine, and a leg that fails is reported, not hidden: an investigation answers `Degraded` and names the
+source, and an action whose leg got no answer ends `RequiresReconciliation`. A retry would also mean
+working out the timeout budget in [QUA-3](#qua-3) again. **Reopen if** the services run on separate
+machines, or these outcomes appear in normal use.
 
 ---
 
@@ -573,7 +626,10 @@ someone does reject it. That adds a reason to fix this entry.
 ---
 
 ### REL-4
-**Compensation failure is silent — no dead-letter, no alert.** · `medium` · `open`
+**Compensation failure was silent — no dead-letter, no alert.** · `medium` · `fixed-in-#177`
+
+*Fixed in #177 (feature 030, `specs/030-mutation-leg-integrity/`). The entry below describes the defect
+as it stood at `418c036`.*
 
 `OrderActionExecutionConsumer.CompensateOrderMutationAsync` catches and discards its exception. The
 comment is honest about why: the reported outcome already reflects failure, and a compensation that
@@ -592,10 +648,33 @@ work, and document the manual procedure.
 
 **Effort.** Low for the signal; medium for the reconciliation surface.
 
+**Fix (#177).** A change the workflow cannot confirm was completed or reverted now ends as a fourth
+outcome, `RequiresReconciliation`, never as `Failed` or `FailedAndCompensated`. The reversal's result is
+no longer discarded: a refused, a faulted and an unanswered reversal each have their own reason
+(`compensation_refused`, `compensation_failed`, `compensation_unconfirmed`), beside `order_unconfirmed`
+and `restock_unconfirmed` for the two forward legs. The description says which legs were confirmed, which
+failed and which are unconfirmed. When the saga records the outcome it:
+- logs `order_action.reconciliation_required` at `Error`;
+- counts `nexusops.order_action.reconciliation_required` (tags `action_type` and `reason`, no identity);
+- stores the reason and the description on its row (`ReconciliationReason`, `ExecutionDetail`).
+
+README's OrderActionSaga section holds the runbook: two queries and a per-reason table. In the live drill,
+a cancellation whose stock release timed out answered `Failed` with no signal before, and
+`RequiresReconciliation` / `restock_unconfirmed` after, with one `Error` log, the counter at 1, and the
+row returned by the first query (`specs/030-mutation-leg-integrity/summary.md`).
+
+Not done, by design: an operator endpoint, a "reconciled" state, and a second ask of a timed-out leg
+([REL-1](#rel-1)). Reconciliation is by hand. The signal is at-least-once: a saga retry after a
+concurrency conflict can repeat the log and the count. An execution that never reports back at all is
+[REL-12](#rel-12).
+
 ---
 
 ### REL-5
-**No idempotency keys on mutation legs.** · `medium` · `open`
+**Mutation legs had no idempotency keys.** · `medium` · `fixed-in-#177`
+
+*Fixed in #177 (feature 030, `specs/030-mutation-leg-integrity/`). The entry below describes the defect
+as it stood at `418c036`.*
 
 `ExecuteOrderMutationConsumer` and `ExecuteInventoryRestockConsumer` carry no deduplication key on
 the mutation itself. They are *effectively* idempotent today because each operation sets a status to
@@ -617,10 +696,22 @@ and record applied mutations, so a redelivery is recognised rather than merely h
 
 **Effort.** Medium.
 
+**Fix (#177).** As proposed. Every mutation leg recognises a repeat by the action's reference, the saga
+`CorrelationId` it already carried. The order and inventory services each keep a per-reference record of
+what was applied, under the same lock as their overlay. A repeat gets the first run's answer and changes
+nothing; the same reference with a different request is refused. The impact was worse than described
+above: "harmless" redeliveries were misreported. In the live drill, a `BeginOrderActionExecution`
+redelivered after the orchestrator was killed mid-action recorded `Failed` for an order that had been
+refunded. After the fix it recorded `Executed`, with the order refunded once.
+
+The second-order benefit, retrying an uncertain leg until it confirms, is now possible and not taken
+([REL-1](#rel-1)). The records are in memory like the orders ([ACC-1](#acc-1)): a domain-service restart
+resets both, and a repeat from before the restart applies again.
+
 ---
 
 ### REL-6
-**No signal on model-provider reachability.** · `medium` · `open`
+**No signal on model-provider reachability.** · `medium` · `accepted`
 
 `NexusOps.AgentHost/Program.cs` calls a bare `MapDefaultEndpoints()`. AgentHost's readiness is
 therefore the `self` check alone. Nothing anywhere health-checks Azure AI Foundry reachability.
@@ -662,10 +753,17 @@ configuration (see [SEC-5](#sec-5)), so this entry covers only the running case.
 
 **Effort.** Low.
 
+**Accepted (2026-12-23).** Not needed for a demo, because the presenter sees the chat fail and can find
+the cause in the Aspire dashboard's trace. Checked with a stub provider that refused one call and
+dropped the next. Both chats answered `500`, and the exported trace held the failing call with its error
+(`401`, then `response_ended`). The health check stayed green, and the log had no entry for either
+failure. So "nothing says why" above holds for the health check and the log, but not for the trace.
+**Reopen if** anyone other than the presenter depends on the chat, or it runs without the dashboard.
+
 ---
 
 ### REL-7 **The model provider is an unmitigated single point of failure for the chat surface.** ·
-`medium` · `open`
+`medium` · `accepted`
 
 Every request through `/api/chat` is a call to a single Azure AI Foundry deployment. There is no
 second deployment, no degraded response, no cached-response path, no circuit breaker, and no
@@ -712,6 +810,11 @@ reliability gap (`medium`).
 **Effort.** Medium — small structurally, real work to do responsibly.
 
 *This is the single home for provider-fallback analysis; see [E-3](#enhancements).*
+
+**Accepted (2026-12-23).** Not needed for a demo, because a demo can wait out an outage or be run again,
+while a second deployment costs money and needs its own evaluation baseline ([QUA-2](#qua-2)). Pending
+actions can still be approved or rejected during an outage. **Reopen if** the chat needs an availability
+target.
 
 ---
 
@@ -853,7 +956,10 @@ the drill: the added 2 s is one bound for the read plus one for the save.
 ---
 
 ### REL-11
-**`CompensateOrderMutation` accepts any target status.** · `low` · `open`
+**`CompensateOrderMutation` accepted any target status.** · `low` · `fixed-in-#177`
+
+*Fixed in #177 (feature 030, `specs/030-mutation-leg-integrity/`). The entry below describes the defect
+as it stood at `93c0710`.*
 
 *Added in the sixth pass (against `93c0710`), found by feature 028's design spike.*
 
@@ -870,12 +976,50 @@ and refuse a compensation that does not match, as part of [REL-5](#rel-5)'s idem
 
 **Effort.** Small, alongside REL-5.
 
+**Fix (#177).** The order service decides a reversal from its own record for the action's reference, not
+from the status the message names. It refuses, with `Success: false` and a `FailureReason`, and changes
+nothing when:
+- no change is recorded for the reference, or the recorded attempt applied nothing;
+- the reference changed a different order;
+- the named status is not the one the order had before the change;
+- the order has changed since.
+
+A repeat of a reversal that was already decided gets the first answer. The orchestrator reports a refused
+reversal as `RequiresReconciliation` with the reason `compensation_refused`, not as
+`FailedAndCompensated`. In the live drill, a reversal for a change never made moved ORD-0006 from
+`delivered` to `pending` before, and was refused with the order still `delivered` after.
+
+---
+
+### REL-12
+**An approved action whose execution never completes stays `Executing` forever.** · `medium` · `open`
+
+*Added in the seventh pass (against `04ddef8`), from feature 030's design and live drill.*
+
+On approval, `OrderActionSaga` moves to `Executing` and waits for `OrderActionExecutionCompleted`. If the
+execution message is lost or set aside, nothing arrives: for example, a `BeginOrderActionExecution` moved
+to `OrderActionExecution_error` after its retries, or a queue purge. The saga then stays `Executing` for
+the life of the database. The approver gets a `504`, a later `/approve` or `/reject` answers
+`AlreadyDecided` with no outcome, and no log, counter or notification reports it.
+
+**Impact.** Nobody is told, and the order may or may not have changed. Since #177 a set-aside message is
+at least visible in the queue, and the README's second runbook query lists actions in `Executing` for more
+than two minutes, but an operator has to go looking. The live drill left one such row: the action for
+ORD-0005 whose message was purged.
+
+**Proposed fix.** Schedule a message on entry to `Executing`, due after the legs' worst case (15 s) with a
+margin. If it fires first, end the action as `RequiresReconciliation` with a new reason, so the existing
+log, counter and runbook cover it. [REL-3](#rel-3) needs the same machinery for `AwaitingApproval`, so
+the two belong in one change.
+
+**Effort.** Small to medium, with REL-3.
+
 ---
 
 ## Quality & observability
 
 ### QUA-1
-**Nothing tests the system prompt's behavioural constraints.** · `medium` · `open`
+**Nothing tests the system prompt's behavioural constraints.** · `medium` · `accepted`
 
 `AzureAIOptions.AgentInstructions` states hard constraints: a degraded investigation result must be
 surfaced rather than presented as complete, and the agent "MUST NOT say or imply that the
@@ -896,10 +1040,16 @@ required. Equivalently for degraded investigations, which needs a fault-injected
 
 **Effort.** Low for the mutation assertions.
 
+**Accepted (2026-12-23).** Not needed for a demo, because the approval gate, not the wording, decides
+whether an order changes, and the presenter can check any claim against `GET /orders/{id}`. This is the
+weakest of the reasons recorded that day: the audience reads the wording, and the proposed check is
+cheap. Pick this entry up first if work continues. **Reopen if** the prompt, the tool descriptions or
+the model change, or anyone acts on the wording alone.
+
 ---
 
 ### QUA-2
-**Evaluation dataset is saturated.** · `medium` · `open`
+**Evaluation dataset is saturated.** · `medium` · `accepted`
 
 24 cases, tool routing only. It scored **24/24 (100%)** live on `gpt-5.4-nano` on 2026-09-09.
 
@@ -919,10 +1069,14 @@ gate, multi-turn cases, and per-case latency and token-cost tracking.
 
 **Effort.** Low-medium.
 
+**Accepted (2026-12-23).** Not needed for a demo, because the dataset exists to catch changes in tool
+routing, and the prompt, the tools and the model stop changing when the project does. **Reopen if** any
+of the three changes.
+
 ---
 
 ### QUA-3
-**Nine hardcoded timeouts, none configurable.** · `low` · `open`
+**Nine hardcoded timeouts, none configurable.** · `low` · `accepted`
 
 | Value | Location |
 |---|---|
@@ -949,10 +1103,16 @@ important if REL-1's retries are added, since retries change the worst case.
 
 **Effort.** Low-medium.
 
+**Accepted (2026-12-23).** Not needed for a demo, because the values leave a local run plenty of room:
+in feature 030's live run, an approval that executed took 0.47 s against its 25 s limit. Changing one is
+a one-line edit and a rebuild. There are still nine; the approve and reject limits moved to
+`AgentHost/Messaging/AgentHostBus.cs` in #166. **Reopen if** [REL-1](#rel-1)'s retries are added, or the
+services run on separate machines.
+
 ---
 
 ### QUA-4
-**History trimming is turn-counted, not token-counted.** · `low` · `open`
+**History trimming is turn-counted, not token-counted.** · `low` · `accepted`
 
 `ConversationSessionOptions.MaxTurns` defaults to 20; `AppendTurnsAsync` drops from the front once
 exceeded.
@@ -966,10 +1126,14 @@ the dropped prefix into a synthetic turn rather than discarding it.
 
 **Effort.** Medium.
 
+**Accepted (2026-12-23).** Not needed for a demo, because the history stays small: at most 20 messages,
+with prompts of at most 4,000 characters (since #155) and no tool results. **Reopen if** either limit is
+raised, or a conversation loses context it needed.
+
 ---
 
 ### QUA-5
-**`notification-service` and `frontend` have no tests.** · `low` · `open`
+**`notification-service` and `frontend` have no tests.** · `low` · `accepted`
 
 Neither `package.json` defines a `test` script — `notification-service` has `start`, `dev`,
 `typecheck`; `frontend` has `dev`, `build`, `typecheck`, `lint`, `preview`. CI type-checks and lints
@@ -986,10 +1150,15 @@ Frontend tests can reasonably wait until it stops being scaffold (ACC-2).
 
 **Effort.** Low.
 
+**Accepted (2026-12-23).** Not needed for a demo, because `notification-service` only logs a simulated
+email, and `frontend/` is scaffold ([ACC-2](#acc-2)). In feature 030's live run the service logged the
+right outcome for every action checked. Malformed messages and reconnecting still have no automated
+test. **Reopen if** the service sends real notifications, or the frontend becomes a real UI.
+
 ---
 
 ### QUA-6
-**Tool results enter model context undelimited.** · `low` · `open`
+**Tool results enter model context undelimited.** · `low` · `accepted`
 
 Tool results are serialised into the conversation and returned to the model with no delimiting,
 escaping, or trust marking.
@@ -1007,13 +1176,20 @@ contents as data. Revisit properly before any real data source is connected.
 
 **Effort.** Low.
 
+**Accepted (2026-12-23).** Not needed for a demo, because every text a tool returns is checked-in seed
+data. The free text people can add, a reason for a request or a rejection, never comes back through a
+tool. **Reopen before** a tool returns text that users or customers wrote, or a real data source is
+connected.
+
 ---
 
-### QUA-7 **The orchestration core is not domain-agnostic, against Constitution Principle V's
-MUST.** · `medium` · `open`
+### QUA-7 **The orchestration core is not domain-agnostic; Constitution Principle V required it until
+2.0.0.** · `medium` · `accepted`
 
 *Retitled and reframed in the third pass. The earlier entry (`Domain pluggability is partial`, `low`)
-called the saga seam genuine and the remaining gap a documentation matter. Both were overstated.*
+called the saga seam genuine and the remaining gap a documentation matter. Both were overstated.
+Retitled again in the acceptance pass. The body still describes the code and Principle V as they stood
+at `87ab634`.*
 
 Principle V (`.specify/memory/constitution.md:67-76`) says the orchestration core, `NexusOps.AppHost`,
 `NexusOps.AgentHost`, and `NexusOps.WorkflowOrchestrator`, "MUST remain domain-agnostic"; that
@@ -1037,6 +1213,10 @@ repeat the claim. At `87ab634` it does not hold.
    message type with its publisher and consumers, and `AppHost.cs` calls `ConfigureBusIdentities` with
    the participant list from it. The generator and bus helper in `NexusOps.Messaging` name no message
    type. A new domain pack would have to add its message types to the declaration.
+8. **Mutation outcomes.** Since #177, the reconciliation outcome and its signal name the domain too:
+   the five reasons and `RequiresReconciliation` in `NexusOps.Contracts/Dtos/`, and `OrderActionMetrics`,
+   `OrderActionSagaLog`, the executor's outcome descriptions and the saga's two new columns in
+   `NexusOps.WorkflowOrchestrator/OrderAction/`.
 
 **Outside the core as Principle V defines it** (domain-specific code that is meant to be swapped, so
 not violations): `NexusOps.Evaluation/Data/eval-cases.json` (all 24 cases are e-commerce) and
@@ -1074,8 +1254,8 @@ add a second domain, or to delete a saga). The legend fits neither `high` nor cl
 `medium` is chosen because a constitutional MUST that every plan's Constitution Check asserts
 ("Is the orchestration core left domain-agnostic?") is not "quality, cost, or ergonomics".
 
-**Constitution tension.** Recorded in CLAUDE.md's "Flagged: Constitution Tensions" as **#5, open**.
-The choice, refactoring toward a real domain-pack seam or amending Principle V to describe the seam
+**Constitution tension.** Recorded in CLAUDE.md's "Flagged: Constitution Tensions" as **#5**, open until
+2026-12-23. The choice, refactoring toward a real domain-pack seam or amending Principle V to describe the seam
 that exists, is a governance decision and is deliberately not made here. Until it is, the README,
 CLAUDE.md and the saga doc comments qualify their claims (third pass).
 
@@ -1089,11 +1269,17 @@ longer leans on the "swappable sample pack" premise this entry shows does not cu
 **Effort.** Trivial for the qualifying documentation (done in the third pass); medium to large for
 (a); small for (b), plus the amendment process.
 
+**Accepted (2026-12-23).** The maintainer chose option (b) of the proposed fix. Constitution 2.0.0
+amends Principle V to name a composition layer, the only places in the core where domain code may live,
+and CLAUDE.md's tension #5 is resolved. A search of the core at `b6571b7` found no domain concept
+outside that layer. What is accepted is the cost: a second domain would rewrite the layer. That is not
+needed for a demo, because the demo shows one domain. **Reopen if** work on a second domain starts.
+
 ---
 
 ### QUA-8
 **The first daily-tally write after startup can time out, logging a spurious degraded/recovered
-pair.** · `low` · `open`
+pair.** · `low` · `accepted`
 
 *Added in the fourth pass (2026-12-08, against `0735100`), from #155's live verification
 (`specs/018-chat-cost-guardrails/summary.md`).*
@@ -1123,6 +1309,10 @@ ignore, which blunts the same warning when Redis really is down.
 
 **Effort.** Small.
 
+**Accepted (2026-12-23).** Not needed for a demo, because it is one misleading warning at startup:
+nothing alerts on it, and the next write carries any usage it missed. **Reopen if** an alert is built on
+`chat_guardrail.tally_degraded`.
+
 ---
 
 ### QUA-9
@@ -1150,7 +1340,7 @@ age. It pairs with REL-3's age metric and with an approvals UI (E-2).
 ---
 
 ### QUA-10
-**Live evaluation sends more chats than one caller's default allowance.** · `low` · `open`
+**Live evaluation sends more chats than one caller's default allowance.** · `low` · `accepted`
 
 *Added in the fifth pass (2026-12-10, against `6e22ddd`), from feature 025's second
 `/speckit-analyze` (finding C2). Read from the code, not reproduced live.*
@@ -1178,6 +1368,35 @@ failures. That undermines a measurement [QUA-2](#qua-2) already questions.
 Whichever is chosen, report a rate-limited case separately from a misrouted one.
 
 **Effort.** Small.
+
+**Accepted (2026-12-23).** Not needed for a demo, because a person starts the evaluation by hand and one
+setting avoids the problem, which README.md now says. Reproduced with a stub model: at the default
+allowance, 14 of the 24 cases were refused with `429` and counted as failed; with
+`ChatGuardrails__PerCallerPermitLimit=30`, none were. **Reopen if** the evaluation runs unattended, for
+example in CI.
+
+---
+
+### QUA-11
+**`/reject` accepts a reason and drops it.** · `low` · `open`
+
+*Added in the acceptance pass (2026-12-23, against `b6571b7`), found while checking [QUA-6](#qua-6).*
+
+`POST /api/approvals/{id}/reject` takes an optional `reason` and sends it on as
+`RejectOrderAction.Reason` (`ApprovalEndpoints.cs:81`, `:91`). The saga never reads it:
+`HandleRejectAsync` (`OrderActionSaga.cs:254`) records the decider and publishes a fixed message.
+Feature 006's contract says the reason is "carried into the eventual `NotificationRequested` event's
+`Message`" (`specs/006-approval-actions/contracts/order-action-tools.md`), so this is a gap in the
+implementation, not a choice.
+
+**Impact.** An approver who gives a reason gets a normal `Rejected` answer, but the reason is neither
+stored nor sent on. Nobody can later see why an action was rejected.
+
+**Proposed fix.** Store the reason on the saga row beside the decider, and add it to the notification
+as the contract says.
+
+**Effort.** Small: one nullable column and one message. It touches the same saga and endpoints as
+[REL-3](#rel-3) and [QUA-9](#qua-9), so it is best fixed with them.
 
 ---
 
@@ -1357,3 +1576,35 @@ This pass also registers three findings that #166 left out, and extends one entr
 - [QUA-7](#qua-7) gains the bus declaration as a seventh domain-bound surface.
 
 One cross-reference reflects the fix: SEC-1's sentence naming SEC-6 as the bus boundary.
+
+**Seventh pass (2026-12-23, against `04ddef8`).** Feature 030 merged as #177, so [REL-4](#rel-4),
+[REL-5](#rel-5) and [REL-11](#rel-11) move from `open` to `fixed-in-#177`, as the sixth pass did for
+SEC-6. Their bodies still describe the defect at `418c036` (REL-4, REL-5) and `93c0710` (REL-11). Their
+statuses, the tense of their titles, the italic notes and the fix notes changed.
+
+This pass also:
+- registers [REL-12](#rel-12) (`medium`, an execution that never completes stays `Executing`), from 030's
+  design and live drill;
+- corrects [SEC-6](#sec-6)'s fix note: #166's rights missed the fault publish and the read on `_error`.
+  It stays `fixed-in-#166`;
+- notes in [REL-1](#rel-1) that the mutation legs are now idempotent, so a retry is safe and its budget is
+  what remains;
+- adds the mutation outcomes to [QUA-7](#qua-7) as an eighth domain-bound surface.
+
+**Acceptance pass (2026-12-23, against `b6571b7`).** NexusOps is being wrapped up: the
+approval-lifecycle feature is the last one planned, so every entry it will not fix is closed here.
+Fifteen entries move from `open` to `accepted`: [SEC-7](#sec-7), [SEC-8](#sec-8), [SEC-9](#sec-9),
+[REL-1](#rel-1), [REL-6](#rel-6), [REL-7](#rel-7), [QUA-1](#qua-1), [QUA-2](#qua-2), [QUA-3](#qua-3),
+[QUA-4](#qua-4), [QUA-5](#qua-5), [QUA-6](#qua-6), [QUA-7](#qua-7), [QUA-8](#qua-8) and
+[QUA-10](#qua-10). Each gains a note with the reason and the condition for reopening it. The test was
+whether a demo needs the fix; a real deployment would have to reopen most of them. Severities are
+unchanged, and so are the bodies, except that QUA-7 is retitled because Constitution 2.0.0 amended
+Principle V.
+
+Four reasons rest on something that was run: which addresses the services and the broker listen on
+(SEC-8, SEC-9), what a failed model call leaves behind (REL-6), and how many evaluation cases the
+default allowance refuses (QUA-10). Those runs used `b6571b7` with two package pins added. The others
+rest on reading the code, or on feature 030's recorded live run. This pass also registers
+[QUA-11](#qua-11) (`low`, `/reject` drops the reason it accepts), found on the way. It joins
+[REL-3](#rel-3), [REL-12](#rel-12) and [QUA-9](#qua-9), which stay `open` for the approval-lifecycle
+feature.

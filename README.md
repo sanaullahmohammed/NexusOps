@@ -1,8 +1,8 @@
 # NexusOps
 
-An AI agent orchestrator, designed to be domain-agnostic (partially met today — see [ISSUES.md QUA-7](ISSUES.md#qua-7)), that separates cognition from durable workflow execution. An AI agent handles natural language understanding and tool selection. A message-driven saga orchestrator handles long-running workflows, approval gates, failure recovery, and compensation. The two meet at a clean boundary — the agent publishes commands to a message bus when work needs durability, and queries workflow status when results are needed.
+An AI agent orchestrator that separates cognition from durable workflow execution. An AI agent handles natural language understanding and tool selection. A message-driven saga orchestrator handles long-running workflows, approval gates, failure recovery, and compensation. The two meet at a clean boundary — the agent publishes commands to a message bus when work needs durability, and queries workflow status when results are needed.
 
-Ships with an **E-Commerce Operations** sample domain. The orchestration core is designed to be reusable for another domain by replacing the domain services, seed data, and tool definitions, but that is only partly true today: a new domain would also need core changes (see [ISSUES.md QUA-7](ISSUES.md#qua-7)).
+Ships with one domain, **E-Commerce Operations**. The orchestration core names that domain only in its composition layer: the tools, agent instructions, approval endpoints, sagas, and service wiring. Another domain would replace that layer as well as the domain services (see [ISSUES.md QUA-7](ISSUES.md#qua-7)).
 
 ---
 
@@ -323,7 +323,7 @@ Notes:
 
 **Saga communication over AMQP.** When sagas dispatch work to domain services, commands flow over RabbitMQ — not HTTP. Full delivery guarantees, retry, and dead-letter handling.
 
-**Domain-pluggable architecture (aspiration, partially met).** The orchestration core (Agent Host, Workflow Orchestrator, Aspire AppHost) is designed to be domain-agnostic, with the E-Commerce domain as a replaceable sample pack, and the same architecture should suit FinOps, ServiceOps, or SupportOps. Today that is only partly true: the core still hardcodes the e-commerce tools, HTTP clients, approval endpoints, system prompt, and per-saga wiring, so a new domain would need core changes. See [ISSUES.md QUA-7](ISSUES.md#qua-7).
+**One domain, kept in a composition layer.** The orchestration core (Agent Host, Workflow Orchestrator, Aspire AppHost) names the e-commerce domain only in the tools, HTTP and bus clients, approval endpoints, agent instructions, sagas, and service wiring. The rest (authentication, sessions, guardrails, generic bus code) names no domain, so it would carry over to FinOps, ServiceOps, or SupportOps. There is no plug-in seam: a new domain would rewrite the composition layer. See Principle V of the [constitution](.specify/memory/constitution.md) and [ISSUES.md QUA-7](ISSUES.md#qua-7).
 
 ---
 
@@ -349,7 +349,7 @@ frontend/                  # React 19 + Vite + TypeScript — chat UI (scaffold 
 specs/                     # Feature specifications, plans, and task lists
 ```
 
-> **Planned but not yet implemented:** full React chat UI (currently a scaffold).
+> **Not implemented:** the React chat UI is a scaffold, and building it out is out of scope (see [ISSUES.md ACC-2](ISSUES.md#acc-2)).
 
 ---
 
@@ -534,8 +534,12 @@ This is the default mode (no flag needed) — it sends every dataset prompt to a
 turn, records which tool the agent actually invoked, and prints a pass/fail line per case plus a
 summary table (total/passed/failed/pass rate). Before sending any prompt, it probes `AgentHost`'s
 `/health` endpoint; if nothing is reachable there, it prints a `SKIPPED` banner with the exact setup
-steps above and exits successfully — **never** as a failure. The same holds when AgentHost is reachable but `AGENTHOST_BEARER_TOKEN` is unset or blank: it prints `SKIPPED` with the token steps and sends no prompt. If the first chat is answered `401` (token not accepted) or `403` (no chat role), the run stops with one line naming the status and exits `1`. The run's chats count against the token's per-identity allowance. This is what makes it safe for live mode
+steps above and exits successfully — **never** as a failure. The same holds when AgentHost is reachable but `AGENTHOST_BEARER_TOKEN` is unset or blank: it prints `SKIPPED` with the token steps and sends no prompt. If the first chat is answered `401` (token not accepted) or `403` (no chat role), the run stops with one line naming the status and exits `1`. This is what makes it safe for live mode
 to be the default: running it by accident with no `AgentHost` running cannot break anything.
+
+The run's chats count against the token's per-identity allowance. The default, 10 chats per 60 seconds,
+is smaller than the dataset, so later cases are refused with `429` and counted as failed. For a full
+run, set `ChatGuardrails__PerCallerPermitLimit=30` before starting the AppHost or AgentHost.
 
 For the credential-free checks that run in CI today, see [Testing](#testing).
 
@@ -553,12 +557,11 @@ For the credential-free checks that run in CI today, see [Testing](#testing).
 - [x] Chat cost guardrails (prompt-size cap, per-caller rate limit, concurrency ceiling, shared daily token budget)
 - [x] Integration test suite (`NexusOps.IntegrationTests`, Aspire.Hosting.Testing over real Docker-provisioned RabbitMQ/PostgreSQL, gated to `push` to `master`)
 
-**Planned:**
-- [ ] React chat UI with AG-UI streaming
-- [ ] Kubernetes deployment (Helm manifests)
-- [ ] Kafka audit/event stream
-- [ ] Second domain pack
-- [ ] Multiple agent personas
+**Ideas, not planned:**
+- React chat UI with AG-UI streaming
+- Kafka audit/event stream
+- Second domain
+- Multiple agent personas
 
 ---
 
