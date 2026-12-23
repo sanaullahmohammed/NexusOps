@@ -89,7 +89,8 @@ specs/                     # Feature specifications, plans, and task lists
     - a crash between the commit and the sending, followed by an outage longer than the triggering message lives (one hour for the periodic check's, 25 s for an approval's, 5 s for a rejection's), loses that one notification. The record is right either way;
     - an orchestrator that never stays up as long as the execution limit never ends an executing action, because each start grants the limit again. Runbook query 2 shows it;
     - after a fix by hand, moving the action's message back from `OrderActionExecution_error` would release the stock a second time;
-    - the log lines and the counters are at-least-once, as in feature 030.
+    - the log lines and the counters are at-least-once, as in feature 030;
+    - ended actions are never deleted, so the names and reasons in them are kept forever (ISSUES.md QUA-12, accepted for a demo).
   - `dotnet test NexusOps.deployable.slnf`: 863/863 (228 new, hermetic); `NexusOps.IntegrationTests`: 35/35 (5 new: an action expires, 100 approvals meet their deadline and each ends exactly one way, an execution that never reports back ends unconfirmed, the list, and a rejection's reason).
 - **Mutation-leg integrity** (feature 030, `specs/030-mutation-leg-integrity/`, ISSUES.md REL-4, REL-5, REL-11): an approved action now reports what happened to its legs, and an outcome the workflow cannot confirm is reported as `RequiresReconciliation`, never as done.
   - **What changed:**

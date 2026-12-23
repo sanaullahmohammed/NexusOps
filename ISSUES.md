@@ -12,7 +12,8 @@ to the second pass, plus [REL-9](#rel-9)): `87ab634` (2026-12-07) - **Fourth pas
 feature 025's #164): `6e22ddd` (2026-12-10) - **Sixth pass** ([SEC-8](#sec-8), [SEC-9](#sec-9),
 [REL-11](#rel-11), left out by feature 028's #166): `93c0710` (2026-12-10) - **Seventh pass**
 ([REL-12](#rel-12), from feature 030's #177): `04ddef8` (2026-12-23) - **Acceptance pass** (fifteen
-entries accepted, [QUA-11](#qua-11) added): `b6571b7` (2026-12-23)
+entries accepted, [QUA-11](#qua-11) added): `b6571b7` (2026-12-23) - **Eighth pass**
+([QUA-12](#qua-12) added; feature 032's #179 closes the last four open entries): `2868046` (2026-12-23)
 
 **Verification at first-pass audit time:** `dotnet build` clean · unit tests 174/174 · integration
 tests 4/4 · live evaluation 24/24 (100%) against the full Aspire stack on `gpt-5.4-nano`. Not
@@ -25,12 +26,15 @@ sixth pass's three come from feature 028's design spike and implementation, read
 `93c0710` (unit tests 530/530 and integration tests 26/26 at that merge). The seventh pass's one new
 entry comes from feature 030's design and live drill, read against the code at `04ddef8` (unit tests
 635/635 and integration tests 30/30 at that merge). The acceptance pass checked, at `b6571b7`, the
-facts its reasons rest on, and nothing else.
+facts its reasons rest on, and nothing else. The eighth pass's one new entry comes from feature 032's
+operations checklist, read against the code at `2868046` (unit tests 863/863 and integration tests 35/35 on
+that content, before the merge).
 
 Each finding cites `file:line` against the tree of the pass that last revised it: `424edfc` unless
 the entry says otherwise, and `87ab634` for entries the third pass rewrote (SEC-4's note, SEC-5,
 REL-6 to REL-9, QUA-7, ACC-1), `0735100` for the fourth pass's two additions, `6e22ddd` for the
-fifth pass's four, `93c0710` for the sixth pass's three, and `04ddef8` for the seventh pass's one. Entries not revised since the first pass were not re-verified in the third. Line
+fifth pass's four, `93c0710` for the sixth pass's three, `04ddef8` for the seventh pass's one, and `2868046` for the
+eighth pass's one. Entries not revised since the first pass were not re-verified in the third. Line
 numbers drift; the named symbols do not. SEC-5 in particular **cannot be reproduced at `424edfc`**,
 whose tracked `appsettings.Development.json` still held a real endpoint and deployment name; it is
 true only after #88.
@@ -73,7 +77,7 @@ real gaps that a demo can live with; each says why, and when to reopen it.
 | [SEC-9](#sec-9) | medium | accepted | The broker is reachable from the whole network, over plain AMQP |
 | [REL-1](#rel-1) | medium | accepted | Retry coverage stops exactly at the network legs |
 | [REL-2](#rel-2) | medium | **fixed-in-#159** | The session store had a lost-update race |
-| [REL-3](#rel-3) | medium | open | Approval sagas park in `AwaitingApproval` forever |
+| [REL-3](#rel-3) | medium | **fixed-in-#179** | Approval sagas parked in `AwaitingApproval` forever |
 | [REL-4](#rel-4) | medium | **fixed-in-#177** | Compensation failure was silent — no dead-letter, no alert |
 | [REL-5](#rel-5) | medium | **fixed-in-#177** | Mutation legs had no idempotency keys |
 | [REL-6](#rel-6) | medium | accepted | No signal on model-provider reachability |
@@ -82,7 +86,7 @@ real gaps that a demo can live with; each says why, and when to reopen it.
 | [REL-9](#rel-9) | medium | **fixed-in-#150** | `/approve`'s timeout response claimed an unconfirmed approval was recorded |
 | [REL-10](#rel-10) | low | **fixed-in-#159** | A stalled Redis added its client timeout to every chat, on the request path |
 | [REL-11](#rel-11) | low | **fixed-in-#177** | `CompensateOrderMutation` accepted any target status |
-| [REL-12](#rel-12) | medium | open | An approved action whose execution never completes stays `Executing` forever |
+| [REL-12](#rel-12) | medium | **fixed-in-#179** | An approved action whose execution never completed stayed `Executing` forever |
 | [QUA-1](#qua-1) | medium | accepted | Nothing tests the system prompt's behavioural constraints |
 | [QUA-2](#qua-2) | medium | accepted | Evaluation dataset is saturated |
 | [QUA-3](#qua-3) | low | accepted | Nine hardcoded timeouts, none configurable |
@@ -91,9 +95,10 @@ real gaps that a demo can live with; each says why, and when to reopen it.
 | [QUA-6](#qua-6) | low | accepted | Tool results enter model context undelimited |
 | [QUA-7](#qua-7) | medium | accepted | The orchestration core is not domain-agnostic; Constitution Principle V required it until 2.0.0 |
 | [QUA-8](#qua-8) | low | accepted | The first daily-tally write after startup can time out, logging a spurious degraded/recovered pair |
-| [QUA-9](#qua-9) | low | open | Approvers have no way to find pending actions |
+| [QUA-9](#qua-9) | low | **fixed-in-#179** | Approvers had no way to find pending actions |
 | [QUA-10](#qua-10) | low | accepted | Live evaluation sends more chats than one caller's default allowance |
-| [QUA-11](#qua-11) | low | open | `/reject` accepts a reason and drops it |
+| [QUA-11](#qua-11) | low | **fixed-in-#179** | `/reject` accepted a reason and dropped it |
+| [QUA-12](#qua-12) | low | accepted | Ended actions, with the names and reasons in them, are kept forever |
 | [ACC-1](#acc-1) | — | accepted | Domain services are in-memory |
 | [ACC-2](#acc-2) | — | accepted | `NexusOps.Server` and `frontend/` are scaffold |
 
@@ -546,7 +551,9 @@ bounded retry *inside* the leg helpers, before the exception is converted to a s
 repeat by the action's reference ([REL-5](#rel-5)), so asking an uncertain leg again is safe: it answers
 what the first run did. #177 deliberately did not add the retry. A leg that times out ends the action
 `RequiresReconciliation`. What remains here is the retry itself and its budget, because every extra
-attempt lengthens the worst case that [QUA-3](#qua-3)'s hardcoded timeouts allow for.
+attempt lengthens the worst case that [QUA-3](#qua-3)'s hardcoded timeouts allow for. Since #179 (feature
+032), an execution that never reports back at all is ended and reported too ([REL-12](#rel-12)). It is not
+repaired either.
 
 **Proposed fix.** Retry with jitter inside `GetOrderFindingAsync` / `GetInventoryFindingAsync` /
 `GetProductFindingAsync` and the execution-leg equivalents, bounded so the outer client timeout still
@@ -600,7 +607,10 @@ format reads as missing and starts afresh under a new `sessionId`.
 ---
 
 ### REL-3
-**Approval sagas park in `AwaitingApproval` forever.** · `medium` · `open`
+**Approval sagas parked in `AwaitingApproval` forever.** · `medium` · `fixed-in-#179`
+
+*Fixed in #179 (feature 032, `specs/032-approval-lifecycle/`). The entry below describes the defect as it
+stood at `c8a253c`.*
 
 `OrderActionSaga` has no timeout, expiry, escalation, or reminder on the `AwaitingApproval` state. A
 request that is never decided remains there for the life of the database.
@@ -622,6 +632,28 @@ someone does reject it. That adds a reason to fix this entry.
 
 > This is also the gap that would matter most if approval windows lengthened — see the "three-day
 > approval" scenario, where it becomes the primary constraint.
+
+**Fix (#179).** An action that nobody decides within `OrderAction:ApprovalWindowMinutes` (24 hours by
+default) ends in a new terminal state, `Expired`. Nothing is executed, and one notification says so. The
+saga checks the deadline itself when a decision arrives, so a late approval can never execute the action:
+`/approve` and `/reject` answer `Expired` with the time at which the window closed. An action from before
+the upgrade, with no stored deadline, expires at its request time plus the window, so the old actions
+without a recorded requester end too.
+
+The expiry is not the scheduled message proposed above. That is armed only when an action enters a state,
+so the actions that were already waiting would have needed a check anyway, and a durable schedule adds a job
+store or a broker plugin. Instead the orchestrator checks for overdue actions at start and every 15 s, and
+sends each one to its saga, which decides.
+
+Two gauges show the queue, `nexusops.order_action.pending` and `nexusops.order_action.pending.oldest_age`,
+and the counter `nexusops.order_action.expired` counts expiries. In the live drill, four actions had waited
+about 2,500 hours before; they and a fifth one had expired by the time the new version's stack was ready,
+with one notification each.
+
+Not done, by design: reminders, escalation, a window per kind of action, and telling the requester.
+**Residual risk.** A crash between the commit and the sending, followed by an outage longer than the
+triggering message lives (one hour for the periodic check's), loses that one notification. The record is
+right either way.
 
 ---
 
@@ -992,7 +1024,11 @@ reversal as `RequiresReconciliation` with the reason `compensation_refused`, not
 ---
 
 ### REL-12
-**An approved action whose execution never completes stays `Executing` forever.** · `medium` · `open`
+**An approved action whose execution never completed stayed `Executing` forever.** · `medium` ·
+`fixed-in-#179`
+
+*Fixed in #179 (feature 032, `specs/032-approval-lifecycle/`). The entry below describes the defect as it
+stood at `04ddef8`.*
 
 *Added in the seventh pass (against `04ddef8`), from feature 030's design and live drill.*
 
@@ -1013,6 +1049,20 @@ log, counter and runbook cover it. [REL-3](#rel-3) needs the same machinery for 
 the two belong in one change.
 
 **Effort.** Small to medium, with REL-3.
+
+**Fix (#179).** An approved action that has not reported back within `OrderAction:ExecutionTimeoutSeconds`
+(120 s by default, above the longest execution with its retries) ends as `RequiresReconciliation` with the
+new reason `execution_unconfirmed`, so the existing log, counter and runbook cover it. It is never executed
+again. If the real result still arrives, it corrects the record once, logs `order_action.outcome_corrected`
+and sends a second notification. The limit starts again when the orchestrator starts, so a result that was
+waiting in the queue is not overtaken. A request whose validation never reports back is ended too, as
+`Failed`, after 30 s.
+
+The live drill's row from feature 030 (ORD-0005, stuck since its message was purged) ended that way
+about two minutes after the new version's first start, with one `Error` log and one notification, and query 2
+was empty.
+
+Not done, by design: a lost execution is reported, not repaired ([REL-1](#rel-1)).
 
 ---
 
@@ -1217,6 +1267,11 @@ repeat the claim. At `87ab634` it does not hold.
    the five reasons and `RequiresReconciliation` in `NexusOps.Contracts/Dtos/`, and `OrderActionMetrics`,
    `OrderActionSagaLog`, the executor's outcome descriptions and the saga's two new columns in
    `NexusOps.WorkflowOrchestrator/OrderAction/`.
+9. **Approval lifecycle.** Since #179, the deadlines and the list name the domain too: `OrderActionOverdue`,
+   `ListPendingOrderActions`, `PendingOrderAction` and the `Expired` outcome in `NexusOps.Contracts/`, their
+   rows in the bus declaration, `GET /api/approvals` in `ApprovalEndpoints.cs`, and the deadline policy, the
+   periodic check, the queries, the `OrderAction` settings and one migration in
+   `NexusOps.WorkflowOrchestrator/OrderAction/`.
 
 **Outside the core as Principle V defines it** (domain-specific code that is meant to be swapped, so
 not violations): `NexusOps.Evaluation/Data/eval-cases.json` (all 24 cases are e-commerce) and
@@ -1316,7 +1371,10 @@ nothing alerts on it, and the next write carries any usage it missed. **Reopen i
 ---
 
 ### QUA-9
-**Approvers have no way to find pending actions.** · `low` · `open`
+**Approvers had no way to find pending actions.** · `low` · `fixed-in-#179`
+
+*Fixed in #179 (feature 032, `specs/032-approval-lifecycle/`). The entry below describes the defect as it
+stood at `6e22ddd`.*
 
 *Added in the fifth pass (2026-12-10, against `6e22ddd`), from feature 025's design spike, which
 recommended registering what #164 leaves out.*
@@ -1336,6 +1394,13 @@ give the reference, the action, the order, the amount, the requester's display n
 age. It pairs with REL-3's age metric and with an approvals UI (E-2).
 
 **Effort.** Small-medium.
+
+**Fix (#179).** `GET /api/approvals?status=pending`, under the `approver` policy, lists up to 50 waiting
+actions, oldest first, with the total. AgentHost asks the orchestrator over the bus. Each item has the
+reference, the action, the order, the amount, the requester's display name, the reason of the request, when
+it was requested and when it expires, and whether the asking approver may approve it (`own_request`,
+`requester_unknown`). The requester's issuer and subject never leave the orchestrator. If the list cannot
+be read, the answer is an error, never an empty list. It is not a tool of the AI agent.
 
 ---
 
@@ -1378,7 +1443,10 @@ example in CI.
 ---
 
 ### QUA-11
-**`/reject` accepts a reason and drops it.** · `low` · `open`
+**`/reject` accepted a reason and dropped it.** · `low` · `fixed-in-#179`
+
+*Fixed in #179 (feature 032, `specs/032-approval-lifecycle/`). The entry below describes the defect as it
+stood at `b6571b7`.*
 
 *Added in the acceptance pass (2026-12-23, against `b6571b7`), found while checking [QUA-6](#qua-6).*
 
@@ -1397,6 +1465,38 @@ as the contract says.
 
 **Effort.** Small: one nullable column and one message. It touches the same saga and endpoints as
 [REL-3](#rel-3) and [QUA-9](#qua-9), so it is best fixed with them.
+
+**Fix (#179).** The reason is stored word for word on the action, beside the decider, and added to the
+rejection's notification, as feature 006's contract says. `/reject` refuses a reason longer than 500
+characters, or one with a NUL character, with `400` before anything is sent, and the action keeps waiting.
+The reason is still part of the request's address, and notification-service logs it with the notification,
+so README.md says to put nothing confidential in it.
+
+---
+
+### QUA-12
+**Ended actions, with the names and reasons in them, are kept forever.** · `low` · `accepted`
+
+*Added in the eighth pass (2026-12-23, against `2868046`), from feature 032's operations checklist
+(CHK028).*
+
+A row of `OrderActionSagaState` is never deleted. It holds the requester's and the decider's issuer,
+subject and display name (feature 025), the reason of the request (feature 006) and, since #179, the reason
+of a rejection. The reasons are free text and can name people. No document says how long any of this is
+kept, and nothing removes it.
+
+**Impact.** Personal data stays for the life of the database. The table also grows without limit, though
+since #179 an index keeps the check for overdue actions fast.
+
+**Proposed fix.** Decide a retention time. Then either delete ended rows older than that, or clear the six
+identity columns and the two reasons and keep the rest as an audit record. An action that ended
+`RequiresReconciliation` must stay until somebody has reconciled it. After a deletion, a decision on that
+reference answers `NotFound` instead of `AlreadyDecided`.
+
+**Effort.** Small.
+
+**Accepted (2026-12-23).** Not needed for a demo, because its callers and orders are made up, so no real
+person's data is kept. **Reopen if** real people use the system.
 
 ---
 
@@ -1434,7 +1534,7 @@ the architecture diagram labels the boundary explicitly.
 directly with SEC-1 — an approval surface that authenticates the human is the natural home for the
 identity that gate currently lacks. *(Since #164 the gate has that identity: approvers present a
 bearer token. A UI would add a login flow, through `NexusOps.Server` as a backend-for-frontend, and a
-list of pending actions ([QUA-9](#qua-9)).)*
+list of pending actions ([QUA-9](#qua-9)). Since #179 that list exists as an endpoint.)*
 
 ---
 
@@ -1452,7 +1552,8 @@ human deciders.
 
 **E-2 · Approvals UI.** Build on ACC-2's scaffold. Pairs with SEC-1: authenticating the approver is
 most naturally done at a real approval surface. Since #164 approvers authenticate with a bearer
-token, so a UI adds the login flow and the list of pending actions ([QUA-9](#qua-9)).
+token, so a UI adds the login flow and shows the list of pending actions, which exists as an endpoint since
+#179 ([QUA-9](#qua-9)).
 
 **E-3 · Provider fallback.** Consolidated into [REL-7](#rel-7), the single home for this analysis
 (including the constitutional constraint on substituting the model provider).
@@ -1461,7 +1562,9 @@ token, so a UI adds the login flow and the list of pending actions ([QUA-9](#qua
 metrics for pending-approval age (REL-3), tool-routing distribution, and per-request token cost
 (SEC-3). Tracing exists; these are the domain-specific signals it lacks. Since #155, AgentHost has
 an aggregate `nexusops.chat.tokens` counter and a `nexusops.chat.tokens.today` gauge. These give
-spend totals, not the per-request breakdown proposed here.
+spend totals, not the per-request breakdown proposed here. Since #179, the gauges
+`nexusops.order_action.pending` and `nexusops.order_action.pending.oldest_age` cover the pending-approval
+part.
 
 **E-5 · Multi-tenancy preparation.** `TenantId` on saga state with an EF global query filter, tenant
 in the Redis key, and — most importantly — the tenant predicate enforced in the *tool handlers*,
@@ -1608,3 +1711,15 @@ rest on reading the code, or on feature 030's recorded live run. This pass also 
 [QUA-11](#qua-11) (`low`, `/reject` drops the reason it accepts), found on the way. It joins
 [REL-3](#rel-3), [REL-12](#rel-12) and [QUA-9](#qua-9), which stay `open` for the approval-lifecycle
 feature.
+
+**Eighth pass (2026-12-23, against `2868046`).** Feature 032 merged as #179, so [REL-3](#rel-3),
+[REL-12](#rel-12), [QUA-9](#qua-9) and [QUA-11](#qua-11) move from `open` to `fixed-in-#179`. Their bodies
+still describe the defects as they stood. Their statuses, the tense of their titles, the italic notes and the
+fix notes changed.
+
+This pass also:
+- registers [QUA-12](#qua-12) (`low`, ended actions are kept forever) and accepts it;
+- adds the approval lifecycle to [QUA-7](#qua-7) as a ninth domain-bound surface;
+- notes #179 in [REL-1](#rel-1), ACC-2's note, E-2 and E-4.
+
+No entry is `open` any more: each one is fixed, or accepted with a reason. Nothing else was re-verified.
