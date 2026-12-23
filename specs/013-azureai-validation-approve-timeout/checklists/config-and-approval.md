@@ -10,7 +10,7 @@
 - [x] CHK002 Is the surface list for setup text exhaustive and named (CLAUDE.md ×3 sections, Evaluation banner, README §2)? [Completeness, Spec §FR-009]
 - [x] CHK003 Are the pre-existing "fails its own ValidateOnStart()" claims addressed (verify, don't rewrite)? [Completeness, Spec §FR-013]
 - [x] CHK004 Is the operator-visible side effect for the local AppHost topology stated? [Completeness, Spec Assumptions]
-- [ ] CHK005 Is a requirement defined for how the startup failure is surfaced to operators beyond the exception text (e.g. dashboard/log expectations under AppHost)? [Gap] — Deferred: under AppHost a crashed resource surfaces through Aspire's standard resource state and logs, as the spec's Assumptions say
+- [x] CHK005 Is a requirement defined for how the startup failure is surfaced to operators beyond the exception text (e.g. dashboard/log expectations under AppHost)? [Gap] — Deferred: under AppHost a crashed resource surfaces through Aspire's standard resource state and logs, as the spec's Assumptions say
 
 ## Requirement Clarity
 
@@ -29,7 +29,7 @@
 
 - [x] CHK013 Is each success criterion objectively checkable without live credentials? [Measurability, Spec §SC-001..SC-005]
 - [x] CHK014 Does every FR map to at least one task? [Traceability, tasks.md]
-- [ ] CHK015 Is SC-004 ("reaches a working agent service without consulting another source") objectively verifiable beyond reading each surface? [Measurability, Spec §SC-004] — Deferred: SC-004 is verified by reading each surface; an end-to-end first-time-developer run is out of scope
+- [x] CHK015 Is SC-004 ("reaches a working agent service without consulting another source") objectively verifiable beyond reading each surface? [Measurability, Spec §SC-004] — Deferred: SC-004 is verified by reading each surface; an end-to-end first-time-developer run is out of scope
 
 ## Scenario & Edge Case Coverage
 
@@ -46,3 +46,5 @@
 ## Notes
 
 - Open items CHK005 and CHK015 are deferred (rationale inline); CHK009 and CHK019 were resolved in round 1.
+- **Reviewed 2026-12-23**, against `fea3b76`, for ISSUES.md's tenth pass. The 2 questions still open then are closed:
+  - deferred, for the reasons written beside them: CHK005, CHK015.

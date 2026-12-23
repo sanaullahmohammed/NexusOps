@@ -14,7 +14,9 @@ feature 025's #164): `6e22ddd` (2026-12-10) - **Sixth pass** ([SEC-8](#sec-8), [
 ([REL-12](#rel-12), from feature 030's #177): `04ddef8` (2026-12-23) - **Acceptance pass** (fifteen
 entries accepted, [QUA-11](#qua-11) added): `b6571b7` (2026-12-23) - **Eighth pass**
 ([QUA-12](#qua-12) added; feature 032's #179 closes the last four open entries): `2868046` (2026-12-23) - **Ninth pass**
-([REL-13](#rel-13), [QUA-13](#qua-13), from unticked tasks in old specs): `036c0bf` (2026-12-23)
+([REL-13](#rel-13), [QUA-13](#qua-13), from unticked tasks in old specs): `036c0bf` (2026-12-23) - **Tenth pass**
+([SEC-10](#sec-10), [REL-14](#rel-14), [REL-15](#rel-15), from unticked checklist questions in old
+specs): `fea3b76` (2026-12-23)
 
 **Verification at first-pass audit time:** `dotnet build` clean · unit tests 174/174 · integration
 tests 4/4 · live evaluation 24/24 (100%) against the full Aspire stack on `gpt-5.4-nano`. Not
@@ -30,13 +32,15 @@ entry comes from feature 030's design and live drill, read against the code at `
 facts its reasons rest on, and nothing else. The eighth pass's one new entry comes from feature 032's
 operations checklist, read against the code at `2868046` (unit tests 863/863 and integration tests 35/35 on
 that content, before the merge). The ninth pass's two entries come from tasks left unticked in features 001
-and 006, read against the code at `036c0bf`; nothing was run for them.
+and 006, read against the code at `036c0bf`; nothing was run for them. The tenth pass's three come from the
+checklist questions left unticked in eight specs, read against the code at `fea3b76`. REL-14 was reproduced
+on a separate RabbitMQ container; the other two were not run.
 
 Each finding cites `file:line` against the tree of the pass that last revised it: `424edfc` unless
 the entry says otherwise, and `87ab634` for entries the third pass rewrote (SEC-4's note, SEC-5,
 REL-6 to REL-9, QUA-7, ACC-1), `0735100` for the fourth pass's two additions, `6e22ddd` for the
 fifth pass's four, `93c0710` for the sixth pass's three, `04ddef8` for the seventh pass's one,
-`2868046` for the eighth pass's one, and `036c0bf` for the ninth pass's two. Entries not revised since
+`2868046` for the eighth pass's one, `036c0bf` for the ninth pass's two, and `fea3b76` for the tenth pass's three. Entries not revised since
 the first pass were not re-verified in the third. Line numbers drift; the named symbols do not. SEC-5 in particular **cannot be reproduced at `424edfc`**,
 whose tracked `appsettings.Development.json` still held a real endpoint and deployment name; it is
 true only after #88.
@@ -77,6 +81,7 @@ real gaps that a demo can live with; each says why, and when to reopen it.
 | [SEC-7](#sec-7) | low | accepted | One identity can spend the whole shared daily token budget |
 | [SEC-8](#sec-8) | medium | accepted | The domain services' HTTP reads are anonymous inside the network |
 | [SEC-9](#sec-9) | medium | accepted | The broker is reachable from the whole network, over plain AMQP |
+| [SEC-10](#sec-10) | low | accepted | Changing the identity provider gives everyone a new identity |
 | [REL-1](#rel-1) | medium | accepted | Retry coverage stops exactly at the network legs |
 | [REL-2](#rel-2) | medium | **fixed-in-#159** | The session store had a lost-update race |
 | [REL-3](#rel-3) | medium | **fixed-in-#179** | Approval sagas parked in `AwaitingApproval` forever |
@@ -90,6 +95,8 @@ real gaps that a demo can live with; each says why, and when to reopen it.
 | [REL-11](#rel-11) | low | **fixed-in-#177** | `CompensateOrderMutation` accepted any target status |
 | [REL-12](#rel-12) | medium | **fixed-in-#179** | An approved action whose execution never completed stayed `Executing` forever |
 | [REL-13](#rel-13) | low | accepted | A notification that cannot be read is discarded |
+| [REL-14](#rel-14) | low | accepted | `notification-service` can stop without a sign, or crash, when the broker cancels or refuses it |
+| [REL-15](#rel-15) | low | accepted | An investigation has no time limit, is never deleted, and logs no progress |
 | [QUA-1](#qua-1) | medium | accepted | Nothing tests the system prompt's behavioural constraints |
 | [QUA-2](#qua-2) | medium | accepted | Evaluation dataset is saturated |
 | [QUA-3](#qua-3) | low | accepted | Nine hardcoded timeouts, none configurable |
@@ -517,6 +524,35 @@ health checks already do.
 **Accepted (2026-12-23).** Not needed for a demo, because the broker's traffic never leaves the
 presenter's machine. On the integration tests' topology, the RabbitMQ container's ports were published
 on `127.0.0.1` only. **Reopen if** the broker or any participant runs on another machine.
+
+---
+
+### SEC-10
+**Changing the identity provider gives everyone a new identity.** · `low` · `accepted`
+
+*Added in the tenth pass (2026-12-23, against `fea3b76`), from feature 025's checklist (CHK027), which the
+fifth pass named and did not register. Read from the code, not reproduced.*
+
+A caller is an issuer and a subject, and two callers are the same only if both match
+(`NexusOps.Contracts/Identity/CallerIdentity.cs:23-28`). A new `Authority`, or another
+`CallerAuthentication:SubjectClaimType`, changes one or both, so the service sees the same person as somebody
+else. No document says what that does to open sessions and pending actions.
+
+**Impact.** Two things follow from a change:
+- everybody loses their open conversations, because a session's key holds a digest of its owner
+  (`SessionOwner.cs:25`). The old ones expire after 30 minutes;
+- a person can approve an action that they requested before the change, because the check for self-approval
+  (`OrderActionApprovalRule.cs:21-22`) compares the new identity with the old one. Since #179 this lasts only
+  as long as the approval window, 24 hours by default.
+
+**Proposed fix.** Document the change as a procedure: stop new requests, decide or reject everything in
+`GET /api/approvals?status=pending`, then switch. Alternatively, the approval gate could refuse a requester
+from an issuer that is no longer configured. That would not catch a changed `SubjectClaimType`.
+
+**Effort.** Small for the procedure.
+
+**Accepted (2026-12-23).** Not needed for a demo, because its one local issuer does not change. **Reopen
+before** an instance that people use moves to another identity provider or subject claim.
 
 ---
 
@@ -1099,6 +1135,75 @@ different arguments, so an upgraded volume would stop the service. Log the messa
 **Accepted (2026-12-23).** Not needed for a demo, because a notification is only a simulated email, written
 to the log, and the action's record stays right without it. **Reopen if** notifications are really sent, or
 another service starts to publish them.
+
+---
+
+### REL-14
+**`notification-service` can stop without a sign, or crash, when the broker cancels or refuses it.** · `low` ·
+`accepted`
+
+*Added in the tenth pass (2026-12-23, against `fea3b76`), found while checking feature 028's checklist
+(CHK015, CHK017). Both cases were reproduced with the real service on a separate `rabbitmq:4.3-management`
+container.*
+
+**It stops without a sign.** When its queue is deleted, the broker cancels the consumer, and amqplib reports
+that as a `null` message. The handler returns without doing anything (`notification-service/src/amqpConsumer.ts:58`).
+The connection is still up, so the service does not reconnect or declare its queue again. In the test,
+`/health` still answered `200` 17 seconds after the deletion, nothing had been logged, the queue did not exist,
+and a message published in between was not routed anywhere.
+
+**It crashes.** The handlers for the connection's `error` and `close` events are attached only after the
+exchange, the queue and the consumer are set up (`:89-93`). If the broker refuses one of those steps, amqplib
+raises an `error` event that nobody handles, and Node ends the process. In the test, a user without the right
+to declare the exchange ended it with a stack trace naming `403 ACCESS_REFUSED`, instead of a retry with
+backoff. Granting the right afterwards changed nothing, because the process was gone.
+
+**Impact.** Notifications are lost until somebody restarts the service. In the first case nothing says so.
+Orders, approvals and the actions' records are not affected. Both cases need something unusual: the generated
+rights are enough for the service, and since #166 no other service can delete its queue, only the operator.
+
+**Proposed fix.** Attach the handlers directly after the connection opens. Treat a `null` message as a lost
+consumer: log it, report unhealthy, and close the connection, so that the existing retry declares the queue
+again. The service has no tests ([QUA-5](#qua-5)), so the fix needs its first ones.
+
+**Effort.** Small.
+
+**Accepted (2026-12-23).** Not needed for a demo, because a notification is only a simulated email, written to
+the log, and neither case happens in the normal setup. **Reopen if** notifications are really sent. Fix it
+together with [REL-13](#rel-13).
+
+---
+
+### REL-15
+**An investigation has no time limit, is never deleted, and logs no progress.** · `low` · `accepted`
+
+*Added in the tenth pass (2026-12-23, against `fea3b76`), from feature 005's checklist (CHK016) and the code
+around it. Read from the code, not reproduced.*
+
+`OrderInvestigationSaga` lacks three things that `OrderActionSaga` has, or that the register already records
+for it:
+- **A time limit.** It waits in `Investigating` until all three sources have reported
+  (`NexusOps.WorkflowOrchestrator/OrderInvestigation/OrderInvestigationSaga.cs:71-98`, `:117`). Each source
+  call has its own timeout, but if `BeginInvestigationFanOut` or a finding is lost or set aside, nothing ends
+  the investigation. Feature 032's deadlines cover only order actions. This is what [REL-12](#rel-12) was for
+  an approved action.
+- **Deletion.** Rows in `Completed` and `Failed` are kept forever, as in [QUA-12](#qua-12). They hold the
+  order, the stock levels and the products as JSON. The order includes a customer ID, but no requester.
+- **Logs.** The saga logs only a dropped reply. Nothing records that an investigation started, ended, or ended
+  `Degraded` and why.
+
+**Impact.** The caller is not left waiting: AgentHost's request has its own timeout. But the row stays open,
+nobody is told, and the table grows without limit. An investigation changes nothing, so no order is at risk.
+
+**Proposed fix.** Let the periodic check from #179 also end investigations older than a limit, as `Failed`. Log
+the start and the end with the reference, the completeness and the missing sources. Delete ended rows after a
+retention time, decided together with QUA-12.
+
+**Effort.** Small to medium.
+
+**Accepted (2026-12-23).** Not needed for a demo, because investigations only read made-up data, and the
+presenter can repeat one that fails. **Reopen if** real orders are investigated, or somebody has to operate the
+system without watching it.
 
 ---
 
@@ -1795,3 +1900,17 @@ lists of older specs had not been compared with it. This pass read the 13 tasks 
 The other eleven are manual checks, or steps of work that has since been merged. The older specs also have
 about 170 unticked checklist questions about how their requirements are worded. Those were not reviewed.
 Nothing else was re-verified, and no entry is `open`.
+
+**Tenth pass (2026-12-23, against `fea3b76`).** This pass read the 171 checklist questions that were still
+unticked in features 001, 005, 013, 018, 021, 025, 028 and 032, and compared them with the documents and the
+code. It registers and accepts three gaps:
+- [SEC-10](#sec-10) (`low`, a new identity provider gives everyone a new identity), from 025's CHK027;
+- [REL-14](#rel-14) (`low`, `notification-service` can stop or crash), from 028's CHK015 and CHK017;
+- [REL-15](#rel-15) (`low`, investigations have no time limit, deletion or progress logs), from 005's CHK016.
+
+Some questions point at something minor that gets no entry: a refused self-approval leaves only a log line, a
+removed role works until the token expires, a caller is not told when a successful turn was not saved, and the
+agent is not told to say how it read an ambiguous question. The checklists note these where they apply. Each
+checklist now says which of its questions are answered, and which the finished spec leaves unsettled with no gap
+worth registering; those were closed without an edit. No `spec.md` was changed. Nothing else was re-verified,
+and no entry is `open`.
