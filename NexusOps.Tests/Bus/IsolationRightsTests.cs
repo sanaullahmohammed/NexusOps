@@ -49,8 +49,9 @@ public sealed class IsolationRightsTests
     [MemberData(nameof(Participants))]
     public void Read_matches_only_own_endpoints_consumed_exchanges_and_own_reply_endpoint(string participant)
     {
+        // A MassTransit owner reads its own _error and _skipped names too: moving a failed message
+        // binds <endpoint>_error to the exchange of that name, which needs read on it (feature 030, D8).
         var allowed = EndpointsOf(participant)
-            .Where(n => !n.EndsWith("_error") && !n.EndsWith("_skipped"))
             .Concat(ConsumedExchangesOf(participant))
             .ToHashSet();
         if (!IsRawClient(participant))

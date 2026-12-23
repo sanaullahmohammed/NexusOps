@@ -36,6 +36,19 @@ public sealed class OrderActionSagaState : SagaStateMachineInstance
     public OrderActionExecutionOutcome? ExecutionOutcome { get; set; }
 
     /// <summary>
+    /// The execution's description, as the completion carried it: what the approval reply said, and
+    /// what a later "already decided" answer repeats. <c>null</c> until execution finishes, and for
+    /// a row written before feature 030.
+    /// </summary>
+    public string? ExecutionDetail { get; set; }
+
+    /// <summary>
+    /// Why the outcome is <see cref="OrderActionExecutionOutcome.RequiresReconciliation"/>: one of
+    /// <see cref="ReconciliationReasons"/>. <c>null</c> for every other outcome.
+    /// </summary>
+    public string? ReconciliationReason { get; set; }
+
+    /// <summary>
     /// Who requested the action: the authenticated caller whose chat produced it (feature 025). All
     /// three are null for a request created before requesters were recorded, which can be rejected
     /// but not approved. <see cref="RequestedByName"/> is for audit readability only.

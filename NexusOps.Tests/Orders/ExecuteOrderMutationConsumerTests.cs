@@ -19,6 +19,7 @@ public sealed class ExecuteOrderMutationConsumerTests
     {
         var overlay = new OrderMutationOverlay();
         var provider = new ServiceCollection()
+            .AddLogging()
             .AddSingleton(overlay)
             .AddSingleton(FixedTimeProvider.Default as TimeProvider)
             .AddMassTransitTestHarness(x => x.AddConsumer<ExecuteOrderMutationConsumer>())

@@ -9,4 +9,8 @@ namespace NexusOps.Contracts.Messages;
 /// </summary>
 public sealed record CompensateOrderMutation(Guid CorrelationId, string OrderId, string RevertToStatus);
 
-public sealed record OrderMutationCompensated(Guid CorrelationId, bool Success);
+/// <summary>
+/// The response to <see cref="CompensateOrderMutation"/>. <paramref name="FailureReason"/> says why a
+/// reversal was refused; it is <c>null</c> on success, and an older order-service omits it.
+/// </summary>
+public sealed record OrderMutationCompensated(Guid CorrelationId, bool Success, string? FailureReason = null);

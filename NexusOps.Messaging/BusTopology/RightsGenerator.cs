@@ -67,8 +67,12 @@ public static class RightsGenerator
                 {
                     foreach (var pair in new[] { Literal(consumer.Name + "_error"), Literal(consumer.Name + "_skipped") })
                     {
+                        // Read as well: MassTransit moves a failed message by binding <endpoint>_error to the
+                        // exchange of that name, and RabbitMQ allows a bind only with read on the source
+                        // exchange. A regex matches by name, so the owner can read its own queue too.
                         owner.Configure.Add(pair);
                         owner.Write.Add(pair);
+                        owner.Read.Add(pair);
                     }
                 }
 

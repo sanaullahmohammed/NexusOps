@@ -15,6 +15,9 @@ public static class InventoryServiceBus
             x.AddConsumer<RequestInventoryFindingConsumer>();
             x.AddConsumer<ExecuteInventoryRestockConsumer>();
 
+            // No participant may declare MassTransit:Fault--… exchanges; a poison must reach _error, not loop (feature 030, D8).
+            x.DisableFaultPublishingOnConfiguredEndpoints();
+
             x.UsingRabbitMq((context, cfg) =>
             {
                 cfg.UseNexusOpsHost(BusParticipant.InventoryService, configuration);

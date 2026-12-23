@@ -54,7 +54,7 @@ a change or a reversal that was not confirmed (FR-010). In these texts, `{id}` i
 |---|---|
 | `/approve` | `200` with `OrderActionDecisionResult` as JSON: `{"approvalReference": "…", "decisionStatus": "Approved", "executionOutcome": "RequiresReconciliation", "message": "<Detail>"}`. This is the same status as `Failed` and `FailedAndCompensated`, because the decision was applied. `WithDescription` lists the new value. |
 | saga row | `CurrentState = 'Failed'`, `ExecutionOutcome = 'RequiresReconciliation'`, `ReconciliationReason`, `ExecutionDetail` |
-| a later `/approve` or `/reject` | `200`, `decisionStatus: "AlreadyDecided"`, the same `executionOutcome`, and `message`: `This action has already been decided. Outcome: RequiresReconciliation. <ExecutionDetail>`. A row from before the upgrade keeps `… Outcome: <value>.` |
+| a later `/approve` or `/reject` | `200`, `decisionStatus: "AlreadyDecided"`, the same `executionOutcome`, and `message`: `This action has already been decided. Outcome: RequiresReconciliation. <ExecutionDetail>`. The stored detail is appended for every outcome, not only this one (T028, "when a detail is stored"). A row from before the upgrade keeps `… Outcome: <value>.` |
 | notification | notification-service logs `notification.logged` with `outcome: "RequiresReconciliation"` and `message: <Detail>`, with no change to its code |
 
 ## The signal (FR-011)
@@ -65,7 +65,7 @@ a change or a reversal that was not confirmed (FR-010). In these texts, `{id}` i
 - **Metric.**
   - meter `NexusOps.WorkflowOrchestrator.OrderAction`;
   - counter `nexusops.order_action.reconciliation_required`, unit `{action}`;
-  - tags `action_type` (`refund` or `cancellation`) and `reason`.
+  - tags `action_type` (`refund` or `cancellation`) and `reason`. A completion that carries no reason (an older orchestrator's) is logged and counted with `reason` `unknown`.
 
   There is no reference tag: it would make one series per action. An alert leads to the log and to
   runbook query 1.

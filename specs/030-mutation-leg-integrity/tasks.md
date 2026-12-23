@@ -91,7 +91,7 @@ lanes are cut by file, not by story, so one lane serves several stories:
 **Purpose**: settle F0's unknown, record the "before" half of the drill on the untouched system, and
 prepare the lanes.
 
-- [ ] T001 F0: verify the poisons. Lane F0 is `spike030` (claude-opus-5-5, high, herdr `w11`).
+- [X] T001 F0: verify the poisons. Lane F0 is `spike030` (claude-opus-5-5, high, herdr `w11`).
   - **Where.** Work in `/home/sleipnir/projects/NexusOps.worktrees/_handoff/030-f0/`. Leave the
     `spike-030` worktree unchanged: its fingerprint is in `_handoff/030-lanes/030-lanes.env`.
   - **Broker.** A scratch broker, `spike030-f0-rabbit` (`rabbitmq:4.3-management`, a host port in
@@ -124,12 +124,18 @@ prepare the lanes.
   5. Which injection should T046 (a published message), T047 (a request) and the drill's step D4
      use? Give each one's exact envelope (headers, `messageType` and body), for `amqp-probe poison`
      and for the tests.
+  6. A domain-service endpoint (`/speckit-analyze` finding C1). Send an undeserialisable
+     `ExecuteOrderMutation` to order-service's endpoint, as `workflow-orchestrator`. Run order-service
+     on its own scratch identity, with its bus as today (`ConfigureEndpoints`, `PublishFaults` at its
+     default) and the read grant added. Is the message set aside in its endpoint's `_error` queue with
+     no `access_refused`, or does a refused `ReceiveFault` publish make it loop? If it loops, does
+     `PublishFaults = false` on that endpoint fix it?
 
   Remove the `spike030-*` containers and volumes, and confirm the worktree's fingerprint. The
   verdict's last line is `F0-030-DONE`.
-- [ ] T002 Live drill, **before** half, steps D3, N, D1 and D2 of quickstart.md §3 (FR-020).
+- [X] T002 Live drill, **before** half, steps D3, N, D1 and D2 of quickstart.md §3 (FR-020).
   - **Where.** In the main worktree. Its code must be identical to master `418c036`:
-    `git diff --stat 418c036 -- . ':!specs' ':!CLAUDE.md'` is empty. Run the developer's real AppHost
+    `git diff --stat 418c036 -- . ':!specs' ':!CLAUDE.md' ':!.specify'` is empty. Run the developer's real AppHost
     through `_handoff/025-drill/apphost.sh before030`, and keep its data volumes for T003 and T053.
     Never read the AppHost's pane wholesale: it prints the dashboard's login token.
   - **Kit.** Create `/home/sleipnir/projects/NexusOps.worktrees/_handoff/030-drill/`:
@@ -146,7 +152,7 @@ prepare the lanes.
   - **Record** each step's captures in `_handoff/030-drill/before-notes.md`.
   - **Afterwards.** If T001 has finished, leave the AppHost running for T003. Otherwise stop it,
     keeping its volumes, and restore `frontend/package-lock.json`.
-- [ ] T003 Live drill, **before** half, step D4, and the pending action for step U (FR-020). Needs
+- [X] T003 Live drill, **before** half, step D4, and the pending action for step U (FR-020). Needs
   T001.
   - Add `poison` to `_handoff/030-drill/amqp-probe/`. It sends the envelope T001 chose for D4.
   - Run D4's "Before" column on the same volumes as T002. Record:
@@ -159,7 +165,7 @@ prepare the lanes.
     Record its reference in `_handoff/030-drill/before-state.env`.
   - Stop the AppHost, keeping its volumes. Restore `frontend/package-lock.json`.
   - Run quickstart.md §3's checks (SC-008) on the before log and the notes.
-- [ ] T004 Lane setup (orchestrator).
+- [X] T004 Lane setup (orchestrator).
   - In `_handoff/030-lanes/ci-dotnet.sh`, point the log directory (`L=…/_handoff/028-impl`) at
     `…/_handoff/030-impl`, and create that directory.
   - Once the user has committed this file, create detached worktrees at the feature branch's HEAD,
@@ -194,7 +200,7 @@ brief.
 **Purpose**: the additive contract changes that later tasks compile against (data-model.md §5).
 Lane Foundation, in `impl-030-foundation`.
 
-- [ ] T005 [P] In `NexusOps.Contracts/Dtos/OrderAction.cs` (FR-009):
+- [X] T005 [P] In `NexusOps.Contracts/Dtos/OrderAction.cs` (FR-009):
   - give `OrderActionExecutionOutcome` explicit values: `Executed = 0`, `Failed = 1` and
     `FailedAndCompensated = 2`;
   - append `RequiresReconciliation = 3`. Its XML doc says: "A change was made, or may have been
@@ -202,7 +208,7 @@ Lane Foundation, in `impl-030-foundation`.
     existing number moves on the bus.";
   - update the enum's summary to describe all four values (contracts/outcomes-and-signal.md,
     Outcome values).
-- [ ] T006 [P] Create `NexusOps.Contracts/Dtos/ReconciliationReasons.cs`: `public static class
+- [X] T006 [P] Create `NexusOps.Contracts/Dtos/ReconciliationReasons.cs`: `public static class
   ReconciliationReasons`, in namespace `NexusOps.Contracts.Dtos`.
   - It holds five `const string`s:
     - `OrderUnconfirmed = "order_unconfirmed"`;
@@ -212,17 +218,17 @@ Lane Foundation, in `impl-030-foundation`.
     - `CompensationUnconfirmed = "compensation_unconfirmed"`.
   - It also holds `IReadOnlyList<string> All`, with the five.
   - Each constant's XML doc gives its meaning, from contracts/outcomes-and-signal.md, Reasons.
-- [ ] T007 [P] In `NexusOps.Contracts/Messages/CompensateOrderMutationMessages.cs`, change the
+- [X] T007 [P] In `NexusOps.Contracts/Messages/CompensateOrderMutationMessages.cs`, change the
   response to `OrderMutationCompensated(Guid CorrelationId, bool Success, string? FailureReason =
   null)`. The XML doc says why a reversal was refused, that the field is `null` on success, and that
   an older order-service omits it.
-- [ ] T008 [P] In `NexusOps.Contracts/Messages/OrderActionExecutionCompleted.cs`, append
+- [X] T008 [P] In `NexusOps.Contracts/Messages/OrderActionExecutionCompleted.cs`, append
   `string? ReconciliationReason = null`. It is one of `ReconciliationReasons`, set only when
   `Outcome` is `RequiresReconciliation`. Only the orchestrator publishes and consumes this message.
-- [ ] T009 [P] In `NexusOps.Contracts/Messages/NotificationRequested.cs`, add `"RequiresReconciliation"`
+- [X] T009 [P] In `NexusOps.Contracts/Messages/NotificationRequested.cs`, add `"RequiresReconciliation"`
   to the doc comment's list of outcome strings (line 15). Nothing else changes: notification-service
   logs any string.
-- [ ] T010 Write `NexusOps.Tests/Contracts/OrderActionContractCompatibilityTests.cs` (FR-017). Use
+- [X] T010 Write `NexusOps.Tests/Contracts/OrderActionContractCompatibilityTests.cs` (FR-017). Use
   MassTransit's own serializer options (`SystemTextJsonMessageSerializer.Options`):
   - the four outcomes serialize as the numbers 0, 1, 2 and 3, and each round-trips, inside both an
     `OrderActionDecisionResult` and an `OrderActionExecutionCompleted`;
@@ -230,7 +236,7 @@ Lane Foundation, in `impl-030-foundation`.
     `OrderActionExecutionCompleted` without `reconciliationReason`, deserializes with the new field
     `null`. These are the shapes an older service sends;
   - `ReconciliationReasons.All` holds five distinct values.
-- [ ] T011 Foundation checkpoint.
+- [X] T011 Foundation checkpoint.
   - Run `_handoff/030-lanes/ci-dotnet.sh /home/sleipnir/projects/NexusOps.worktrees/impl-030-foundation
     foundation`. It must pass.
   - Write `_handoff/030-impl/foundation.patch`, and `foundation-progress.md` with the test count,
@@ -252,7 +258,7 @@ and the saga ignores a repeated completion.
 
 ### Tests (write first)
 
-- [ ] T012 [P] [US1] Lane A. Write `NexusOps.Tests/Orders/OrderMutationLedgerTests.cs` (FR-001–FR-003;
+- [X] T012 [P] [US1] Lane A. Write `NexusOps.Tests/Orders/OrderMutationLedgerTests.cs` (FR-001–FR-003;
   contracts/leg-idempotency.md, `ExecuteOrderMutation`). Test `OrderMutationOverlay.Execute`
   directly, and `ExecuteOrderMutationConsumer` in the MassTransit harness, built as
   `ExecuteOrderMutationConsumerTests.cs` builds it:
@@ -273,7 +279,7 @@ and the saga ignores a repeated completion.
 
   Capture logs with `CapturingLoggerProvider`, registered with `.AddLogging(b => b.AddProvider(...))`
   as `WorkflowOrchestrator/BoundedReplyTests.cs:154` does.
-- [ ] T013 [P] [US1] Lane B. Extend `NexusOps.Tests/Inventory/ExecuteInventoryRestockConsumerTests.cs`
+- [X] T013 [P] [US1] Lane B. Extend `NexusOps.Tests/Inventory/ExecuteInventoryRestockConsumerTests.cs`
   (FR-001–FR-003; contracts/leg-idempotency.md, `ExecuteInventoryRestock`). The three existing tests stay.
   - a repeat with the same order and lines gets the stored answer, adds no delta, and logs
     `inventory_restock.replayed` at `Information`;
@@ -288,7 +294,7 @@ and the saga ignores a repeated completion.
     `inventory_restock.reply_failed` at `Warning`, and the restock stays recorded.
 
   If a test calls `TryMarkProcessed`, move it to `Restock`.
-- [ ] T014 [P] [US1] Lane C. Extend `NexusOps.Tests/WorkflowOrchestrator/OrderActionSagaTests.cs` with
+- [X] T014 [P] [US1] Lane C. Extend `NexusOps.Tests/WorkflowOrchestrator/OrderActionSagaTests.cs` with
   D7's repeated completion (FR-013, spec Edge Cases).
   - **Setup.** Drive one action to `Completed` (`Executed`) and another to `Failed`
     (`FailedAndCompensated`), as the existing tests do. Then publish a second
@@ -304,7 +310,7 @@ and the saga ignores a repeated completion.
 
 ### Implementation
 
-- [ ] T015 [P] [US1] Lane A. Create `NexusOps.OrderService/Data/OrderMutationRecord.cs` (data-model.md
+- [X] T015 [P] [US1] Lane A. Create `NexusOps.OrderService/Data/OrderMutationRecord.cs` (data-model.md
   §1).
   - The record: `sealed record OrderMutationRecord(Guid Reference, string OrderId, OrderActionType
     ActionType, decimal? Amount, bool Applied, OrderMutationOverride? PriorOverride,
@@ -314,7 +320,7 @@ and the saga ignores a repeated completion.
     lock.
   - `bool IsSameRequest(ExecuteOrderMutation message)`: the order id (case-insensitive), the action
     type and the amount all match.
-- [ ] T016 [US1] Lane A. In `NexusOps.OrderService/Data/OrderMutationOverlay.cs`, add the ledger (D1;
+- [X] T016 [US1] Lane A. In `NexusOps.OrderService/Data/OrderMutationOverlay.cs`, add the ledger (D1;
   FR-002, FR-004).
   - **One `Lock`** guards a `Dictionary<Guid, OrderMutationRecord>` and every write to the overrides.
     The overrides stay in their `ConcurrentDictionary`, so `TryGet` and `ApplyOverlay` read without
@@ -335,7 +341,7 @@ and the saga ignores a repeated completion.
   - **Keep `TryGet`**, and keep `Set` as a test seam that takes the lock. No consumer calls `Set`
     any more.
   - No eviction (data-model.md §1). Update the class's doc comment.
-- [ ] T017 [US1] Lane A. Logs, then the consumer.
+- [X] T017 [US1] Lane A. Logs, then the consumer.
   - Create `NexusOps.OrderService/Consumers/OrderMutationLog.cs`: a static partial class of
     `[LoggerMessage]`s, with the event names of data-model.md §6:
 
@@ -355,7 +361,7 @@ and the saga ignores a repeated completion.
     - send the answer with `RespondAsync`, outside the lock. If that throws, log `reply_failed` and
       return without rethrowing (contracts/leg-idempotency.md, "A failed reply does not fault");
     - update the class's doc comment.
-- [ ] T018 [P] [US1] Lane B. In `NexusOps.InventoryService/Data/InventoryMutationOverlay.cs` (D2):
+- [X] T018 [P] [US1] Lane B. In `NexusOps.InventoryService/Data/InventoryMutationOverlay.cs` (D2):
   - replace `_processedCorrelationIds` and `TryMarkProcessed` with a ledger of
     `InventoryRestockRecord(Guid Reference, string OrderId, IReadOnlyList<(string Sku, int Quantity)>
     Lines, InventoryRestockExecuted Answer)`. The record goes in the same file, or in
@@ -368,7 +374,7 @@ and the saga ignores a repeated completion.
     request.", and records nothing;
   - keep `GetDelta` lock-free;
   - update the doc comments, including the one that calls the order mutation "naturally guarded".
-- [ ] T019 [US1] Lane B. Logs, the consumer, then the lane's checkpoint.
+- [X] T019 [US1] Lane B. Logs, the consumer, then the lane's checkpoint.
   - Create `NexusOps.InventoryService/Consumers/InventoryRestockLog.cs`:
 
     | EventId | Level | Message |
@@ -383,7 +389,7 @@ and the saga ignores a repeated completion.
     - send the answer outside the lock, under the failed-reply rule.
   - **Checkpoint.** `ci-dotnet.sh <impl-030-inventory> inventory` passes. Write `inventory.patch`,
     and `inventory-progress.md` ending `LANE-inventory-030-DONE`.
-- [ ] T020 [P] [US1] Lane C. The saga ignores a repeated completion (D7).
+- [X] T020 [P] [US1] Lane C. The saga ignores a repeated completion (D7).
   - Create `NexusOps.WorkflowOrchestrator/OrderAction/OrderActionSagaLog.cs`, with
     `order_action.completion_ignored {Reference} {RecordedOutcome} {ArrivingOutcome}` (EventId 3022).
     Its level is a `LogLevel` parameter.
@@ -408,7 +414,7 @@ one increment, and no claim that the order was reverted. A confirmed reversal st
 
 ### Tests (write first)
 
-- [ ] T021 [P] [US2] Lane C. Extend `NexusOps.Tests/WorkflowOrchestrator/OrderActionExecutionConsumerTests.cs`
+- [X] T021 [P] [US2] Lane C. Extend `NexusOps.Tests/WorkflowOrchestrator/OrderActionExecutionConsumerTests.cs`
   with every row of the outcome table (FR-009, SC-003).
   - **Fakes**, beside the existing ones: an order consumer that throws; a restock consumer that
     throws; a reversal consumer that answers `Success: false` with a `FailureReason`; and one that
@@ -425,7 +431,9 @@ one increment, and no claim that the order was reverted. A confirmed reversal st
     - restock fault → a reversal is sent;
     - reversal refused → `compensation_refused`, and the `Detail` quotes the `FailureReason`;
     - reversal faulted → `compensation_failed`;
-    - reversal timed out → `compensation_unconfirmed`.
+    - reversal timed out → `compensation_unconfirmed`;
+    - **the worst case** (FR-015, SC-007): order and restock fakes that answer after about 4.5 s, the
+      restock faulting, and no reversal consumer. The completion is published in under 20 s.
   - **Another transport exception.** A request client that throws `InvalidOperationException` is
     unconfirmed, like a timeout. Use a `DispatchProxy` client, as `Bus/BoundedRequestTests.cs`'s
     `FakeRequestClient` does.
@@ -433,7 +441,7 @@ one increment, and no claim that the order was reverted. A confirmed reversal st
     client that throws `OperationCanceledException`: `Consume` throws, and nothing is published.
 
   The four existing tests keep their expectations.
-- [ ] T022 [US2] Lane C, after T014, which extends the same file. Extend
+- [X] T022 [US2] Lane C, after T014, which extends the same file. Extend
   `NexusOps.Tests/WorkflowOrchestrator/OrderActionSagaTests.cs` (FR-010, FR-011, SC-003).
   - **Storage and replies.** An approved action that completes `RequiresReconciliation`, with each of
     the five reasons:
@@ -455,7 +463,7 @@ one increment, and no claim that the order was reverted. A confirmed reversal st
   Count measurements with a `MeterListener` scoped to the provider's `IMeterFactory`, as
   `AgentHost/ChatGuardrails/GuardrailObservabilityTests.cs` does. Register `AddOrderActionMetrics()`
   (T024) in this file's harness, and in `BoundedReplyTests.cs`'s.
-- [ ] T023 [P] [US2] Lane C. Extend `NexusOps.Tests/AgentHost/ApprovalEndpointTests.cs` (FR-010). A fake
+- [X] T023 [P] [US2] Lane C. Extend `NexusOps.Tests/AgentHost/ApprovalEndpointTests.cs` (FR-010). A fake
   saga answer with `OrderActionExecutionOutcome.RequiresReconciliation` gives `200`, with the outcome
   and the message passed through unchanged.
   - `ApprovalTestHost` registers no `JsonStringEnumConverter`, so it writes the outcome as the number
@@ -467,7 +475,7 @@ one increment, and no claim that the order was reverted. A confirmed reversal st
 
 ### Implementation
 
-- [ ] T024 [P] [US2] Lane C. Create `NexusOps.WorkflowOrchestrator/OrderAction/OrderActionMetrics.cs`
+- [X] T024 [P] [US2] Lane C. Create `NexusOps.WorkflowOrchestrator/OrderAction/OrderActionMetrics.cs`
   (FR-011; contracts/outcomes-and-signal.md, The signal), modelled on
   `NexusOps.AgentHost/Guardrails/ChatGuardrailMetrics.cs`:
   - `MeterName = "NexusOps.WorkflowOrchestrator.OrderAction"`;
@@ -480,11 +488,11 @@ one increment, and no claim that the order was reverted. A confirmed reversal st
 
   Call `AddOrderActionMetrics` from `AddOrderActionSaga` in `ServiceCollectionExtensions.cs`, not from
   `Program.cs`. The configurator is an `IServiceCollection`, as verified at tasks time.
-- [ ] T025 [P] [US2] Lane C. In `NexusOps.WorkflowOrchestrator/OrderAction/OrderActionSagaState.cs`,
+- [X] T025 [P] [US2] Lane C. In `NexusOps.WorkflowOrchestrator/OrderAction/OrderActionSagaState.cs`,
   add `public string? ExecutionDetail { get; set; }` and `public string? ReconciliationReason { get;
   set; }` (data-model.md §3), with doc comments. `OrderActionDbContext.cs` needs no mapping for two
   nullable strings. Confirm that the model snapshot maps them to `text` once T026 runs.
-- [ ] T026 [US2] Lane C, after T025. Generate the migration from the worktree's root:
+- [X] T026 [US2] Lane C, after T025. Generate the migration from the worktree's root:
   `DOTNET_ROOT=/home/sleipnir/.dotnet ~/.dotnet/tools/dotnet-ef migrations add
   AddExecutionDetailAndReconciliationReason --project NexusOps.WorkflowOrchestrator --context
   OrderActionDbContext --output-dir OrderAction/Migrations`.
@@ -492,7 +500,7 @@ one increment, and no claim that the order was reverted. A confirmed reversal st
     and `ConnectionStrings__rabbitmq` values, with no credentials. `migrations add` never connects.
   - Check that `Up` adds exactly the two nullable `text` columns, that `Down` drops them, and that the
     model snapshot changes only by them.
-- [ ] T027 [US2] Lane C. Rewrite the leg handling in
+- [X] T027 [US2] Lane C. Rewrite the leg handling in
   `NexusOps.WorkflowOrchestrator/OrderAction/OrderActionExecutionConsumer.cs` (D5, the outcome table).
   - **Classify** each leg's result:
     - a response is an answer;
@@ -516,7 +524,7 @@ one increment, and no claim that the order was reverted. A confirmed reversal st
   - An unconfirmed order leg keeps `PriorStatus` `unknown`. A restock that throws anything other
     than a fault no longer triggers a reversal.
   - Update the class's and the methods' doc comments. The "Best-effort" comment goes.
-- [ ] T028 [US2] Lane C, after T020, T024 and T025. In
+- [X] T028 [US2] Lane C, after T020, T024 and T025. In
   `NexusOps.WorkflowOrchestrator/OrderAction/OrderActionSaga.cs` (FR-010, FR-011):
   - the constructor gains `OrderActionMetrics metrics`;
   - `HandleExecutionCompletedAsync` also stores `ExecutionDetail = context.Message.Detail` and
@@ -531,10 +539,10 @@ one increment, and no claim that the order was reverted. A confirmed reversal st
 
   Then run `NexusOps.Tests`, and add `AddOrderActionMetrics()` to every harness that resolves the
   saga.
-- [ ] T029 [P] [US2] Lane C. In `NexusOps.AgentHost/Endpoints/ApprovalEndpoints.cs:74`, `/approve`'s
+- [X] T029 [P] [US2] Lane C. In `NexusOps.AgentHost/Endpoints/ApprovalEndpoints.cs:74`, `/approve`'s
   `WithDescription` lists the four outcomes, `RequiresReconciliation` included, and says in one
   clause what it means.
-- [ ] T030 [US2] Lane C checkpoint. `ci-dotnet.sh <impl-030-saga> saga` passes. Write `saga.patch`, and
+- [X] T030 [US2] Lane C checkpoint. `ci-dotnet.sh <impl-030-saga> saga` passes. Write `saga.patch`, and
   `saga-progress.md` with the test count and the migration's file names, ending
   `LANE-saga-030-DONE`.
 
@@ -553,7 +561,7 @@ bus, a reversal for a change never made is refused, and changes nothing (T045).
 
 ### Tests (write first)
 
-- [ ] T031 [P] [US3] Lane A. Write `NexusOps.Tests/Orders/CompensateOrderMutationConsumerTests.cs`, one
+- [X] T031 [P] [US3] Lane A. Write `NexusOps.Tests/Orders/CompensateOrderMutationConsumerTests.cs`, one
   test per row of the reversal table (FR-006–FR-008, SC-004). Each asserts `Success`, `FailureReason`, the order's override
   afterwards, and the log.
   - **Row 8:**
@@ -574,7 +582,7 @@ bus, a reversal for a change never made is refused, and changes nothing (T045).
 
 ### Implementation
 
-- [ ] T032 [US3] Lane A. Add `OrderCompensationDecision Compensate(CompensateOrderMutation message)` to
+- [X] T032 [US3] Lane A. Add `OrderCompensationDecision Compensate(CompensateOrderMutation message)` to
   `NexusOps.OrderService/Data/OrderMutationOverlay.cs` (D3).
   - It runs under the same lock as `Execute`, and decides by the first matching row of the reversal
     table, with its exact texts.
@@ -584,7 +592,7 @@ bus, a reversal for a change never made is refused, and changes nothing (T045).
   - It compares `RevertToStatus` with the record's prior status name as a string, ignoring case, and
     never parses it.
   - Rows 4–8 store the request and the answer on the record.
-- [ ] T033 [US3] Lane A. Rewrite `NexusOps.OrderService/Consumers/CompensateOrderMutationConsumer.cs`:
+- [X] T033 [US3] Lane A. Rewrite `NexusOps.OrderService/Consumers/CompensateOrderMutationConsumer.cs`:
   - inject `ILogger<CompensateOrderMutationConsumer>`, and call `overlay.Compensate`;
   - log `replayed`, `key_conflict`, `compensation_refused` (with its code) or
     `compensation_mismatch`;
@@ -604,7 +612,7 @@ result.
 
 ### Tests (write first)
 
-- [ ] T034 [P] [US4] Lane A. Write `NexusOps.Tests/Orders/OrderMutationConcurrencyTests.cs` (FR-004,
+- [X] T034 [P] [US4] Lane A. Write `NexusOps.Tests/Orders/OrderMutationConcurrencyTests.cs` (FR-004,
   SC-005).
   - **Two actions.** A refund and a cancellation of one order, each with its own reference, released
     together by a `Barrier(2)` on two threads calling `Execute`. Use ORD-0003, which is eligible for
@@ -619,7 +627,7 @@ result.
 
 ### Implementation
 
-- [ ] T035 [US4] Lane A. Run T034.
+- [X] T035 [US4] Lane A. Run T034.
   - A run where both actions apply means a step of T016 runs outside the lock. Fix it in
     `OrderMutationOverlay.cs`, never by weakening the test.
   - **Lane A checkpoint.** `ci-dotnet.sh <impl-030-order> order` passes. Write `order.patch`, and
@@ -641,11 +649,11 @@ longer loops on a refused fault declare (D8; FR-013, FR-016).
 
 ### Tests (write first)
 
-- [ ] T036 [P] [US5] Lane D. In `NexusOps.Tests/Bus/IsolationRightsTests.cs`,
+- [X] T036 [P] [US5] Lane D. In `NexusOps.Tests/Bus/IsolationRightsTests.cs`,
   `Read_matches_only_own_endpoints_consumed_exchanges_and_own_reply_endpoint` (line 50) now expects
   each MassTransit owner to read its own `_error` and `_skipped` names. Drop the filter at line 53.
   Raw clients (notification-service) still have none, and no participant reads another's (FR-016).
-- [ ] T037 [P] [US5] Lane D. Write `NexusOps.Tests/Bus/OrchestratorFaultPublishingTests.cs`. It proves,
+- [X] T037 [P] [US5] Lane D. Write `NexusOps.Tests/Bus/OrchestratorFaultPublishingTests.cs`. It proves,
   offline, that every receive endpoint of the orchestrator's bus has `PublishFaults = false`, both
   manual saga endpoints included.
   - **Try first:** resolve the bus from `AddWorkflowOrchestratorBus`, with a dummy
@@ -662,17 +670,17 @@ longer loops on a refused fault declare (D8; FR-013, FR-016).
 
 ### Implementation
 
-- [ ] T038 [US5] Lane D. In `NexusOps.Messaging/BusTopology/RightsGenerator.cs:68-72`, add
+- [X] T038 [US5] Lane D. In `NexusOps.Messaging/BusTopology/RightsGenerator.cs:68-72`, add
   `owner.Read.Add(pair)` beside `Configure` and `Write` for each `_error`/`_skipped` pair, still for
   MassTransit owners only. Add a comment saying why: MassTransit binds `<endpoint>_error` to its
   exchange, and RabbitMQ allows a bind only with read on the source exchange (D8, V1).
-- [ ] T039 [US5] Lane D, after T038. Regenerate `NexusOps.Tests/Bus/Snapshots/rabbitmq-rights.txt` with
+- [X] T039 [US5] Lane D, after T038. Regenerate `NexusOps.Tests/Bus/Snapshots/rabbitmq-rights.txt` with
   `NEXUSOPS_UPDATE_SNAPSHOT=1 dotnet test --filter RabbitMqRightsGeneratorTests`, then review the diff.
   - Only the `read` lines of `workflow-orchestrator`, `order-service`, `inventory-service` and
     `product-service` change. Each gains only its own `_error` and `_skipped` names.
   - Paste the diff into the progress file.
   - `ExecutionRightsTests`, `HumanAuthorityRightsTests` and `DefinitionsDocumentTests` pass unchanged.
-- [ ] T040 [US5] Lane D. In `NexusOps.WorkflowOrchestrator/Messaging/WorkflowOrchestratorBus.cs`, set
+- [X] T040 [US5] Lane D. In `NexusOps.WorkflowOrchestrator/Messaging/WorkflowOrchestratorBus.cs`, set
   `PublishFaults = false` on every receive endpoint (D8):
   - `x.AddConfigureEndpointsCallback((context, name, e) => e.PublishFaults = false)` inside
     `AddMassTransit`, before `UsingRabbitMq`;
@@ -683,7 +691,7 @@ longer loops on a refused fault declare (D8; FR-013, FR-016).
   Add a comment: no participant may configure `MassTransit:Fault--…` exchanges, nothing consumes
   `Fault<T>` events, and a request's fault still goes to its response address. The retry policy and
   the outboxes are unchanged.
-- [ ] T041 [US5] Lane D checkpoint. T036, T037 and T039 pass, and `ci-dotnet.sh <impl-030-faults>
+- [X] T041 [US5] Lane D checkpoint. T036, T037 and T039 pass, and `ci-dotnet.sh <impl-030-faults>
   faults` passes. Write `faults.patch`, and `faults-progress.md` ending `LANE-faults-030-DONE`.
 
 **Checkpoint**: lane D is done. The rights and the endpoint setting are pinned offline.
@@ -695,7 +703,7 @@ longer loops on a refused fault declare (D8; FR-013, FR-016).
 **Purpose**: put the lanes together in the main worktree, then prove US1, US3 and US5 across services:
 offline, and on a real broker under 028's rights.
 
-- [ ] T042 Integrate (Live, main worktree), after T003 and the five lanes' sentinels.
+- [X] T042 Integrate (Live, main worktree), after T003 and the five lanes' sentinels.
   - Apply `foundation.patch`, then `faults.patch`, `inventory.patch`, `order.patch` and
     `saga.patch`, in that order.
   - After each, run `ci-dotnet.sh /home/sleipnir/projects/NexusOps <tag>`. A conflict or a failure
@@ -707,7 +715,7 @@ offline, and on a real broker under 028's rights.
 
   The user may instead commit the integrated code at this point, with `/conventional-commit`. Lane E
   then starts from that commit.
-- [ ] T043 [US1] Lane E. Write `NexusOps.Tests/WorkflowOrchestrator/OrderActionRepeatTests.cs` (FR-005,
+- [X] T043 [US1] Lane E. Write `NexusOps.Tests/WorkflowOrchestrator/OrderActionRepeatTests.cs` (FR-005,
   SC-001).
   It promotes cases H1a–H1d of the spike's
   `_handoff/030-mutation-legs-spike-scratch/harness/SpikeTests.cs`, with their assertions inverted.
@@ -725,7 +733,7 @@ offline, and on a real broker under 028's rights.
       notification (H1d);
     - the lost answer: the first execution's completion never reaches the saga, and a repeat still
       records `Executed`.
-- [ ] T044 [US1] Lane E. Create `NexusOps.IntegrationTests/MutationLegIntegrityTests.cs`, in the
+- [X] T044 [US1] Lane E. Create `NexusOps.IntegrationTests/MutationLegIntegrityTests.cs`, in the
   fixture's collection, with case 1 of quickstart.md §2 (FR-019).
   - **Fixture.** Extend `WorkflowOrchestratorFixture`'s `OrderActionRow` and
     `ReadOrderActionRowAsync` with `ExecutionOutcome` and `ReconciliationReason`.
@@ -741,14 +749,14 @@ offline, and on a real broker under 028's rights.
     2. Publish a second `BeginOrderActionExecution` for the same reference, with the test bus.
     3. The tap's second completion for the reference is `Executed` too. The row stays
        `Completed`/`Executed`, and `GET /orders/ORD-0010` shows the original refunded amount, once.
-- [ ] T045 [US3] Lane E, after T044. Case 2 in `NexusOps.IntegrationTests/MutationLegIntegrityTests.cs`
+- [X] T045 [US3] Lane E, after T044. Case 2 in `NexusOps.IntegrationTests/MutationLegIntegrityTests.cs`
   (FR-019, SC-004).
   - With the test bus, send `CompensateOrderMutation(<a new reference>, SeedDataConstants.Ord0009,
     "Pending")` as a request (`IRequestClient<CompensateOrderMutation>`).
   - The answer is `Success: false`, with `FailureReason` "No change is recorded for this
     reference.".
   - `GET /orders/ORD-0009` is still `cancelled`.
-- [ ] T046 [US5] Lane E, after T045 and T001. Case 3 in
+- [X] T046 [US5] Lane E, after T045 and T001. Case 3 in
   `NexusOps.IntegrationTests/MutationLegIntegrityTests.cs` (FR-013, FR-015, FR-019, SC-009).
   1. Request a refund on `SeedDataConstants.Ord0011`.
   2. Inject T001's published poison with the test bus.
@@ -756,9 +764,10 @@ offline, and on a real broker under 028's rights.
 
   The approval answers `Executed` within 25 s, the row is `Completed`/`Executed`, and the order is
   refunded once. The poison is in its endpoint's `_error` queue: a passive declare of that queue,
-  with its owner's credential, returns the message count. If Aspire's `ResourceLoggerService` gives
-  the broker's log, no `access_refused` line appears from the case's start.
-- [ ] T047 [US5] Lane E, after T046. Case 4 in `NexusOps.IntegrationTests/MutationLegIntegrityTests.cs`
+  with its owner's credential, returns the message count. No `access_refused` line appears in the
+  broker's log from the case's start: read the rabbitmq resource's console log through
+  `ResourceLoggerService.WatchAsync`, and fail with a clear message if it cannot be read.
+- [X] T047 [US5] Lane E, after T046. Case 4 in `NexusOps.IntegrationTests/MutationLegIntegrityTests.cs`
   (FR-013, FR-019, SC-009).
   1. Request a refund on `SeedDataConstants.Ord0009`.
   2. Send T001's request poison, with the fixture's `agent-host` request client.
@@ -769,7 +778,7 @@ offline, and on a real broker under 028's rights.
   - Before the rejection, the action is still `AwaitingApproval`, and bob's rejection answers
     `Rejected`.
   - ORD-0009 stays `cancelled`.
-- [ ] T048 Live. Apply lane E's patch, `it.patch`, to the main worktree, and run
+- [X] T048 Live. Apply lane E's patch, `it.patch`, to the main worktree, and run
   `ci-dotnet.sh /home/sleipnir/projects/NexusOps it --it`: the whole suite, with
   `--blame-hang-timeout 10m`.
   - A failure goes back to the owning lane.
@@ -783,7 +792,7 @@ offline, and on a real broker under 028's rights.
 
 ## Phase 9: Polish & verification
 
-- [ ] T049 [P] Docs. Update `README.md` (FR-012, FR-017, FR-021, SC-006):
+- [X] T049 [P] Docs. Update `README.md` (FR-012, FR-017, FR-021, SC-006):
   - **`### OrderActionSaga`** (line 368):
     - the four outcomes, and what each means;
     - a "When an action needs reconciliation" subsection, from contracts/outcomes-and-signal.md: the
@@ -800,7 +809,7 @@ offline, and on a real broker under 028's rights.
   - **`## Testing`** (line 392): the new offline and real-bus tests.
   - **`## Key Design Decisions`**: an outcome the workflow cannot confirm is reported as
     `RequiresReconciliation`, never as done.
-- [ ] T050 Docs, after T053, since it needs the drill's results. Update `CLAUDE.md`:
+- [X] T050 Docs, after T053, since it needs the drill's results. Update `CLAUDE.md`:
   - **Current Build State:** a feature 030 entry, first under Implemented, in 028's shape:
     - what changed;
     - the live verification, before and after, from T053;
@@ -813,7 +822,7 @@ offline, and on a real broker under 028's rights.
   - **Configuration:** a reconciliation paragraph after the bus troubleshooting bullet. An
     `order_action.reconciliation_required` alert leads to runbook query 1 in README.md. An action
     executing for more than two minutes leads to query 2, and to the orchestrator's `_error`
-    queues.
+    queues. It names the five reasons and what each query finds (FR-021).
   - **Architecture**, and every other sentence that lists the execution outcomes
     (`grep -n FailedAndCompensated CLAUDE.md`), gains `RequiresReconciliation`. Feature 006's bullet
     keeps its text, and gains a correction note in the established form, **Correction (2026-12-…,
@@ -824,7 +833,7 @@ offline, and on a real broker under 028's rights.
   - **The `NexusOps.Tests` and `NexusOps.IntegrationTests` bullets:** the new tests and counts.
 
   Do not touch ISSUES.md, or ROADMAP.md (its line 55 is feature 006's completion record).
-- [ ] T051 Security sweep. Run `git diff f6faede -- . ':!specs'` and `git status`, then check, and
+- [X] T051 Security sweep. Run `git diff f6faede -- . ':!specs'` and `git status`, then check, and
   record in `_handoff/030-impl/sweep.md`:
   - no password, `amqp://` URI with credentials, token or `secrets.json` content in any tracked or
     new file;
@@ -832,17 +841,17 @@ offline, and on a real broker under 028's rights.
   - `NexusOps.Contracts/Messages/` changes only by the two optional fields and a doc comment, and no
     message type is added: `NexusOps.Contracts/Bus/BusDeclaration.cs` is unchanged;
   - exactly one new migration, adding two nullable columns;
-  - `appsettings*.json`, `NexusOps.ServiceDefaults/`, `notification-service/` and
-    `NexusOps.WorkflowOrchestrator/Program.cs` are unchanged;
+  - `appsettings*.json`, `NexusOps.ServiceDefaults/`, `notification-service/`, `.github/workflows/`
+    and `NexusOps.WorkflowOrchestrator/Program.cs` are unchanged;
   - the only change to the rights snapshot is the four owners' read on their own `_error` and
     `_skipped` names, and it holds no `.*` permission.
-- [ ] T052 Full verification, in the main worktree, with nothing else running.
+- [X] T052 Full verification, in the main worktree, with nothing else running.
   - Run `ci-dotnet.sh /home/sleipnir/projects/NexusOps final --it`: the restore, the Release build,
     the `NexusOps.deployable.slnf` tests, `--validate-only`, and the integration build and run.
   - Run `npm run typecheck` in `notification-service/`.
   - Restore `frontend/package-lock.json`.
   - Record the counts against the baselines: 530 offline, 26 integration (FR-014, SC-007).
-- [ ] T053 Live drill, **after** half, on the integrated code, with the same volumes as T002 and T003
+- [X] T053 Live drill, **after** half, on the integrated code, with the same volumes as T002 and T003
   (FR-020, SC-002, SC-006, SC-008).
   - Write `_handoff/030-drill/drill-after.sh`. Run D3, N, D1, D2 and D4 in their "After" column,
     then step U, on the refund T003 left pending.
@@ -851,14 +860,14 @@ offline, and on a real broker under 028's rights.
     Record both queries' rows.
   - Run quickstart.md §3's checks (SC-008) on the after log, the probe output and the notes.
   - Stop the AppHost, and restore `frontend/package-lock.json`.
-- [ ] T054 Write `specs/030-mutation-leg-integrity/summary.md`:
+- [X] T054 Write `specs/030-mutation-leg-integrity/summary.md`:
   - the before and after table, from T002, T003 and T053;
   - the test counts, from T052;
   - F0's verdict;
   - every deviation from the plan, with its reason;
   - the residual risk: an execution that never completes, a restart under ACC-1, and the
     at-least-once signal.
-- [ ] T055 Draft `_handoff/030-register-followup.md` for the post-merge plain-git register branch, not
+- [X] T055 Draft `_handoff/030-register-followup.md` for the post-merge plain-git register branch, not
   ISSUES.md itself (research D15):
   - REL-4, REL-5 and REL-11 → `fixed-in-#NN`, each with a fix note;
   - SEC-6's fix note amended with the read grant and the `PublishFaults` correction;
@@ -866,11 +875,13 @@ offline, and on a real broker under 028's rights.
   - REL-1 gains that the legs are now idempotent, so a bounded retry is safe, and only the budget
     (QUA-3) remains;
   - QUA-7 gains this feature's domain-bound additions.
-- [ ] T056 Final review:
+- [X] T056 Final review:
   - no `TODO`, and no debugging leftovers;
   - every task above is `[X]`;
   - the plan's Complexity Tracking and Constitution Check still hold;
   - `CLAUDE.md`'s Active Feature Plan names 030;
+  - `/speckit-analyze` runs again on the implemented feature, since the constitution lists analyze
+    after implement;
   - `.vscode/` and `frontend/package-lock.json` are not staged.
 
 ---
@@ -972,6 +983,19 @@ slipped.
   any timeout.
 - **The before drill's poison** loops until it is purged (T003). Purge it, or the after run starts
   with it.
+- **Amended after F0** (2026-12-23):
+  - question 6 found the same loop at the domain services' endpoints, so lane D's T037 and T040 also
+    cover `OrderServiceBus.cs`, `InventoryServiceBus.cs` and `ProductServiceBus.cs`, with the shared
+    `DisableFaultPublishing` helper moved to `NexusOps.Messaging` (contracts/failed-messages.md);
+  - D4's "Before" row in quickstart.md names `MassTransit:ReceiveFault`, as observed.
+- **Amended after `/speckit-analyze`** (2026-12-10):
+  - T001 gains question 6 (C1);
+  - T002's check excludes `.specify` (U1);
+  - T021 gains the worst case (G1);
+  - T046's broker-log check is required (G2);
+  - T050 names the reasons (I3);
+  - T051 covers `.github/workflows/` (G3);
+  - T056 re-runs the analysis (C2).
 - **Commits.** The user commits, with `/conventional-commit`: this file now, and the code at T042 or
   at the end. If REL-4, REL-5 or REL-11 has a GitHub issue, the feature commit's body carries
   `Closes #N`.

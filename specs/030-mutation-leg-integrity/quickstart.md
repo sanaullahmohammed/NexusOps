@@ -227,7 +227,7 @@ The orders are seed data and the overlay is in memory, so each AppHost start beg
 
 | | Expected |
 |---|---|
-| Before | repeating `access_refused`: `configure access to exchange 'MassTransit:Fault--NexusOps.Contracts.Messages:BeginOrderActionExecution--' … refused for user 'workflow-orchestrator'`, about every 20 s; the poison stays in `OrderActionExecution`, and there is no `OrderActionExecution_error`; the approval is delayed or returns `504` (record which), and `REF4`'s execution may be re-run with a later false or faulting completion (record what the row says) |
+| Before | (amended after F0 and the before run, 2026-12-23) repeating `access_refused`: `configure access to exchange 'MassTransit:ReceiveFault' … refused for user 'workflow-orchestrator'`, about every 26 s; the poison stays in `OrderActionExecution`, and there is no `OrderActionExecution_error`; the approval is delayed or returns `504` (record which), and `REF4`'s execution may be re-run with a later false or faulting completion (record what the row says) |
 | After | `refusals` = 0; `OrderActionExecution_error` = 1 (the poison) and `OrderActionExecution` = 0; the approval returns `200`, `Executed`, inside 25 s; row `Completed \| Executed \| -`; ORD-0005 `refunded`, 10.00, executed **once**, with no `order_action.completion_ignored` for `REF4` |
 
 ### U (optional, after only). An action pending across the upgrade (FR-017)

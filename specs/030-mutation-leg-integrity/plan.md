@@ -54,7 +54,7 @@ outcome the workflow cannot confirm is reported as exactly that, with a signal
    retries is never set aside, and loops. The fix has two parts:
    - the rights generator grants each endpoint owner read on its own `<endpoint>_error` and
      `<endpoint>_skipped` names;
-   - the orchestrator's receive endpoints stop publishing fault events (`PublishFaults = false`).
+   - the orchestrator's receive endpoints stop publishing fault events (`PublishFaults = false`), and, amended after F0 question 6, so do the three domain services' (contracts/failed-messages.md).
 7. **Tests** ([quickstart.md](quickstart.md) §2).
    - Offline:
      - the ledger;

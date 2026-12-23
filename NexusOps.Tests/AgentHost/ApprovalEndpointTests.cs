@@ -70,8 +70,31 @@ public sealed class ApprovalEndpointTests
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         var body = await response.Content.ReadFromJsonAsync<JsonElement>();
         Assert.Equal(id, body.GetProperty("approvalReference").GetGuid());
-        // The enum travels as its number, as it always has: the body is unchanged.
+        // The enum travels as its number here, as it always has: ApprovalTestHost registers no
+        // JsonStringEnumConverter, so this holds for the test host only. AgentHost's own converter
+        // (Program.cs) writes the name.
         Assert.Equal((int)outcome, body.GetProperty("decisionStatus").GetInt32());
+    }
+
+    [Fact]
+    public async Task RequiresReconciliation_Answers200_WithTheOutcomeAndTheMessagePassedThrough()
+    {
+        // Feature 030 (FR-010): the decision was applied, so this is the same status as Failed and
+        // FailedAndCompensated. The test host registers no JsonStringEnumConverter, so the outcome is
+        // its number, 3; AgentHost's own converter writes "RequiresReconciliation" (seen live, T053).
+        const string detail = "Cancellation for order ORD-0003: the order was cancelled (confirmed). The stock release was not confirmed.";
+        await using var host = await ApprovalTestHost.StartAsync(approve: m => new OrderActionDecisionResult(
+            m.ApprovalReference, OrderActionDecisionOutcome.Approved, OrderActionExecutionOutcome.RequiresReconciliation, detail));
+        var id = Guid.NewGuid();
+
+        var response = await host.PostAsync("approve", id, BobToken);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var body = await response.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal(id, body.GetProperty("approvalReference").GetGuid());
+        Assert.Equal((int)OrderActionDecisionOutcome.Approved, body.GetProperty("decisionStatus").GetInt32());
+        Assert.Equal(3, body.GetProperty("executionOutcome").GetInt32());
+        Assert.Equal(detail, body.GetProperty("message").GetString());
     }
 
     [Fact]

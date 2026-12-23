@@ -9,12 +9,25 @@ namespace NexusOps.WorkflowOrchestrator.Messaging;
 /// <summary>The orchestrator's bus registration (feature 028): both sagas, under its own broker identity.</summary>
 public static class WorkflowOrchestratorBus
 {
+    /// <summary>
+    /// Stops a receive endpoint publishing <c>Fault&lt;T&gt;</c> events (feature 030, D8). No participant may
+    /// configure the <c>MassTransit:Fault--…</c> exchanges, and nothing consumes <c>Fault&lt;T&gt;</c>; a refused
+    /// declare there closes the receive channel and the message loops instead of reaching <c>_error</c>. A
+    /// request's fault still goes to its response or fault address, and the retry policy and outboxes are
+    /// unchanged.
+    /// </summary>
+    public static void DisableFaultPublishing(IReceiveEndpointConfigurator endpoint) =>
+        NexusOpsBusExtensions.DisableFaultPublishing(endpoint);
+
     public static IServiceCollection AddWorkflowOrchestratorBus(this IServiceCollection services, IConfiguration configuration)
     {
         services.AddMassTransit(x =>
         {
             x.AddOrderInvestigationSaga();
             x.AddOrderActionSaga();
+
+            // Reaches the endpoints ConfigureEndpoints creates, not the two manual ones below.
+            x.DisableFaultPublishingOnConfiguredEndpoints();
 
             x.UsingRabbitMq((context, cfg) =>
             {
@@ -52,6 +65,7 @@ public static class WorkflowOrchestratorBus
                 // one endpoint shares the saga's own SaveChanges transaction.
                 cfg.ReceiveEndpoint("OrderActionSagaState", e =>
                 {
+                    DisableFaultPublishing(e);
                     e.UseEntityFrameworkOutbox<OrderActionDbContext>(context);
                     e.ConfigureSaga<OrderActionSagaState>(context);
                 });
@@ -64,6 +78,7 @@ public static class WorkflowOrchestratorBus
                 // the new saga row.
                 cfg.ReceiveEndpoint("OrderInvestigationSagaState", e =>
                 {
+                    DisableFaultPublishing(e);
                     e.UseEntityFrameworkOutbox<OrderInvestigationDbContext>(context);
                     e.ConfigureSaga<OrderInvestigationSagaState>(context);
                 });

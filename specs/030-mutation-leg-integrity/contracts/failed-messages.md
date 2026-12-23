@@ -43,8 +43,19 @@ runs with `PublishFaults = false` (plan, Rolling upgrade).
 - the retry policy: 5 attempts per message;
 - faults to requesters: a request's fault is still sent to its response or fault address, because
   `PublishFaults` applies only when neither is present;
-- the EF outbox;
-- the domain services' bus setup, since they consume only requests.
+- the EF outbox.
+
+## The domain services' receive endpoints (`OrderServiceBus.cs`, `InventoryServiceBus.cs`, `ProductServiceBus.cs`)
+
+The same `PublishFaults = false`, through the same callback, on every endpoint `ConfigureEndpoints`
+creates. Amended after F0 (T001, question 6, `_handoff/030-f0/verdict.md`). The domain services consume
+only requests, but a message that cannot be deserialised never reaches a consumer, and MassTransit then
+publishes a `ReceiveFault` whatever the sender intended. Under 028's rights that publish is refused
+(`configure access to exchange 'MassTransit:ReceiveFault' … refused for user 'order-service'`), and the
+message is redelivered about every 26 s and never set aside, while healthy requests behind it time
+out. With the setting it goes to `<endpoint>_error` with no refusal. Request faults still reach their
+callers, because a request carries a response address. Verified for order-service; inventory-service and
+product-service share the same pipeline and the same missing grant.
 
 The only thing that stops is the publishing of `Fault<T>` events, which nothing consumes.
 

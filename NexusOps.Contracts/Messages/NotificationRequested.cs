@@ -12,7 +12,7 @@ namespace NexusOps.Contracts.Messages;
 /// <param name="Outcome">
 /// A plain string, not <see cref="Dtos.OrderActionExecutionOutcome"/> — this message crosses into
 /// a non-.NET consumer, so its JSON shape must not depend on a .NET enum's serialization
-/// convention. One of "Executed", "Rejected", "Failed", "FailedAndCompensated" (data-model.md).
+/// convention. One of "Executed", "Rejected", "Failed", "FailedAndCompensated", "RequiresReconciliation" (data-model.md).
 /// </param>
 [EntityName("notification-requested")]
 public sealed record NotificationRequested(Guid CorrelationId, string OrderId, string ActionType, string Outcome, string Message);

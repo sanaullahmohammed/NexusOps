@@ -269,7 +269,7 @@ System.Text.Json ignores unknown members and defaults missing ones, and an unkno
 
 **Order:**
 1. the broker definitions (the read grant);
-2. order-service and inventory-service;
+2. order-service and inventory-service (amended after F0, 2026-12-23: and product-service, which also gains `PublishFaults = false`; contracts/failed-messages.md);
 3. AgentHost;
 4. the workflow orchestrator, which runs the `AddExecutionDetailAndReconciliationReason` migration at start (`MigrateAsync`). The columns are nullable, so an older orchestrator ignores them.
 
