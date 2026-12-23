@@ -14,13 +14,17 @@ public sealed record ApproveOrderAction(Guid ApprovalReference, CallerIdentity? 
 /// <summary>
 /// Published by <c>POST /api/approvals/{id}/reject</c>. Responds immediately.
 /// <paramref name="DecidedBy"/> is as on <see cref="ApproveOrderAction"/>.
+/// A <paramref name="Reason"/> that is not blank is stored with the decision and added to the
+/// notification (feature 032).
 /// </summary>
 public sealed record RejectOrderAction(Guid ApprovalReference, string? Reason, CallerIdentity? DecidedBy = null);
 
 /// <summary>
 /// The response to both <see cref="ApproveOrderAction"/> and <see cref="RejectOrderAction"/>.
 /// <see cref="ExecutionOutcome"/> is set only when <see cref="DecisionStatus"/> is
-/// <see cref="OrderActionDecisionOutcome.Approved"/>.
+/// <see cref="OrderActionDecisionOutcome.Approved"/>, and also for
+/// <see cref="OrderActionDecisionOutcome.AlreadyDecided"/> once an execution has finished.
+/// <see cref="OrderActionDecisionOutcome.Expired"/> has none: nothing was executed.
 /// </summary>
 public sealed record OrderActionDecisionResult(
     Guid ApprovalReference,

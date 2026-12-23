@@ -45,7 +45,14 @@ public enum OrderActionDecisionOutcome
     /// at the cut-over; FR-010), so separation of duties cannot be checked. Nothing was decided:
     /// reject it, and request it again.
     /// </summary>
-    RequesterUnknown = 5
+    RequesterUnknown = 5,
+
+    /// <summary>
+    /// The approval window closed without a decision (feature 032, FR-005). Nothing was executed and
+    /// nothing is pending any more: request the action again. Appended, so that no existing number
+    /// moves on the bus.
+    /// </summary>
+    Expired = 6
 }
 
 /// <summary>

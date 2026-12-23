@@ -19,12 +19,19 @@ public static class WorkflowOrchestratorBus
     public static void DisableFaultPublishing(IReceiveEndpointConfigurator endpoint) =>
         NexusOpsBusExtensions.DisableFaultPublishing(endpoint);
 
+    /// <summary>The retry intervals of every receive endpoint: 50, 100, 200 and 500 ms.</summary>
+    public static IReadOnlyList<TimeSpan> RetryIntervals { get; } =
+    [
+        TimeSpan.FromMilliseconds(50), TimeSpan.FromMilliseconds(100),
+        TimeSpan.FromMilliseconds(200), TimeSpan.FromMilliseconds(500)
+    ];
+
     public static IServiceCollection AddWorkflowOrchestratorBus(this IServiceCollection services, IConfiguration configuration)
     {
         services.AddMassTransit(x =>
         {
             x.AddOrderInvestigationSaga();
-            x.AddOrderActionSaga();
+            x.AddOrderActionSaga(configuration);
 
             // Reaches the endpoints ConfigureEndpoints creates, not the two manual ones below.
             x.DisableFaultPublishingOnConfiguredEndpoints();
@@ -36,7 +43,7 @@ public static class WorkflowOrchestratorBus
                 // Retry a transient failure (including a saga optimistic-concurrency conflict, which
                 // surfaces as a DbUpdateConcurrencyException from the EF Core repository) a few times
                 // before it falls through to the broker's own redelivery/dead-letter handling.
-                cfg.UseMessageRetry(r => r.Intervals(50, 100, 200, 500));
+                cfg.UseMessageRetry(r => r.Intervals(RetryIntervals.ToArray()));
 
                 // Excludes OrderActionSagaState and OrderInvestigationSagaState from this sweep's
                 // auto-discovery -- a filter scoped to this one ConfigureEndpoints call, not a type-level

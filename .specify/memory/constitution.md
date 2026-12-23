@@ -1,27 +1,27 @@
 <!--
 SYNC IMPACT REPORT
 ==================
-Version change: 1.0.0 → 2.0.0 (MAJOR: Principle V is redefined, and one of its MUSTs is removed)
-Motivation: Principle V required the whole orchestration core to be domain-agnostic, and said that a
-  new domain MUST NOT require changes to it. The code never met that (ISSUES.md QUA-7; CLAUDE.md
-  "Flagged: Constitution Tensions" #5). On 2026-12-23 the maintainer chose to describe the seam that
-  exists rather than refactor the core for a second domain.
+Version change: 2.0.0 → 2.1.0 (MINOR: Principle III gains one exception)
+Motivation: feature 032 (approval lifecycle) ends an action that nobody decided in time as expired, and
+  notifies operations of it. Principle III put every notification behind a human decision, and none
+  comes before an expiry. Feature 006 (its FR-014) requires a notification for every terminal outcome
+  of an action that reached a human decision point. On 2026-12-23 the maintainer chose to allow this
+  one kind of notification. The bump is MINOR, not PATCH, because it allows what the principle did not.
 Modified principles:
-  - V. Domain Pluggability → V. Domain Isolation
+  - III. Approval-Gated Side Effects: one bullet added, nothing removed
 Added sections: none
 Removed sections: none
-Wording changed to match Principle V:
-  - Tech Stack Constraints: "Domain packs MAY" → "Domain code MAY"
-  - Development Workflow: the Principle V gate
 Templates:
-  - .specify/templates/plan-template.md ✅ Principle V gate updated
+  - .specify/templates/plan-template.md ✅ Principle III gate updated
   - .specify/templates/spec-template.md ✅ No change required
   - .specify/templates/tasks-template.md ✅ No change required
 Runtime guidance:
-  - CLAUDE.md ✅ overview, design decisions, constitution version, tensions 4 and 5
-  - README.md ✅ introduction, design decisions
+  - CLAUDE.md ✅ constitution version, tension 1
+  - README.md, CLAUDE.md ✅ the sentences that say when a notification is sent, updated with feature
+    032's code (specs/032-approval-lifecycle/spec.md, FR-036)
 Deferred TODOs: none
-Earlier versions: 1.0.0 (2026-05-28), initial ratification
+Earlier versions: 2.0.0 (2026-12-23), Principle V redefined as Domain Isolation; 1.0.0 (2026-05-28),
+  initial ratification
 -->
 
 # NexusOps Constitution
@@ -61,6 +61,9 @@ notifications) MUST route through `OrderActionSaga` with a human approval gate.
 - Read-only operations (Direct path) are exempt from approval gating.
 - No domain service MUST accept a mutation command directly from Agent Host. All mutations
   MUST arrive via AMQP from a saga.
+- Exception: a notification that only reports that a requested action ended without being executed,
+  such as an expired one, needs no human approval. Every other notification MUST follow a human
+  decision on its action.
 
 ### IV. Message-Driven Service Integration
 
@@ -160,4 +163,4 @@ stated principle, the constitution governs.
 - Complexity that violates a principle MUST be justified in the plan's Complexity Tracking table.
 - The constitution is the authoritative runtime guidance file referenced by `CLAUDE.md`.
 
-**Version**: 2.0.0 | **Ratified**: 2026-05-28 | **Last Amended**: 2026-12-23
+**Version**: 2.1.0 | **Ratified**: 2026-05-28 | **Last Amended**: 2026-12-23

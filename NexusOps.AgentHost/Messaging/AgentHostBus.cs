@@ -14,6 +14,9 @@ public static class AgentHostBus
     /// <summary>How long <c>/reject</c> waits. It responds in the consume that receives it, so far less than <see cref="ApproveTimeout"/> suffices.</summary>
     public static readonly TimeSpan RejectTimeout = TimeSpan.FromSeconds(5);
 
+    /// <summary>How long <c>GET /api/approvals</c> waits for the list. It is one indexed read in the orchestrator, so like <see cref="RejectTimeout"/> a few seconds suffice (feature 032, FR-019).</summary>
+    public static readonly TimeSpan ListTimeout = TimeSpan.FromSeconds(5);
+
     public static IServiceCollection AddAgentHostBus(this IServiceCollection services, IConfiguration configuration)
     {
         // AgentHost's only saga-facing surface: OrderTools resolves a request client from IClientFactory
@@ -32,6 +35,7 @@ public static class AgentHostBus
             // repeated once live -- code review finding, fixed here before it recurred live a third time).
             x.AddRequestClient<ApproveOrderAction>(RequestTimeout.After(s: (int)ApproveTimeout.TotalSeconds));
             x.AddRequestClient<RejectOrderAction>(RequestTimeout.After(s: (int)RejectTimeout.TotalSeconds));
+            x.AddRequestClient<ListPendingOrderActions>(RequestTimeout.After(s: (int)ListTimeout.TotalSeconds));
 
             x.UsingRabbitMq((context, cfg) =>
             {

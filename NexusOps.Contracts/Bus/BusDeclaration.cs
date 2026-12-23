@@ -42,6 +42,8 @@ public static class BusDeclaration
         new(typeof(RequestOrderCancellation), TrustClass.HumanAuthority, BusParticipant.AgentHost, RouteKind.Request, [OrchActionSaga]),
         new(typeof(ApproveOrderAction), TrustClass.HumanAuthority, BusParticipant.AgentHost, RouteKind.Request, [OrchActionSaga]),
         new(typeof(RejectOrderAction), TrustClass.HumanAuthority, BusParticipant.AgentHost, RouteKind.Request, [OrchActionSaga]),
+        new(typeof(ListPendingOrderActions), TrustClass.HumanAuthority, BusParticipant.AgentHost, RouteKind.Request,
+            [Endpoint("PendingOrderActions", BusParticipant.WorkflowOrchestrator)]),
 
         // Execution: only the orchestrator may make a domain service change data or notify anyone.
         new(typeof(ExecuteOrderMutation), TrustClass.Execution, BusParticipant.WorkflowOrchestrator, RouteKind.Request,
@@ -66,6 +68,7 @@ public static class BusDeclaration
         new(typeof(BeginOrderActionExecution), TrustClass.Internal, BusParticipant.WorkflowOrchestrator, RouteKind.Publish,
             [Endpoint("OrderActionExecution", BusParticipant.WorkflowOrchestrator)]),
         new(typeof(OrderActionExecutionCompleted), TrustClass.Internal, BusParticipant.WorkflowOrchestrator, RouteKind.Publish, [OrchActionSaga]),
+        new(typeof(OrderActionOverdue), TrustClass.Internal, BusParticipant.WorkflowOrchestrator, RouteKind.Publish, [OrchActionSaga]),
         new(typeof(BeginInvestigationFanOut), TrustClass.Internal, BusParticipant.WorkflowOrchestrator, RouteKind.Publish,
             [Endpoint("InvestigationFanOut", BusParticipant.WorkflowOrchestrator)]),
         new(typeof(OrderFindingReported), TrustClass.Internal, BusParticipant.WorkflowOrchestrator, RouteKind.Publish, [OrchInvestigationSaga]),
@@ -81,6 +84,7 @@ public static class BusDeclaration
     public static IReadOnlyList<Type> ResponseTypes { get; } =
     [
         typeof(OrderActionDecisionResult),
+        typeof(PendingOrderActionList),
         typeof(OrderMutationExecuted),
         typeof(OrderMutationCompensated),
         typeof(InventoryRestockExecuted),

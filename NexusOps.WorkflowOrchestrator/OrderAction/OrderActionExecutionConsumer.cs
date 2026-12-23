@@ -27,7 +27,13 @@ public sealed class OrderActionExecutionConsumer(
     IRequestClient<ExecuteInventoryRestock> inventoryRestockClient,
     IRequestClient<CompensateOrderMutation> compensateClient) : IConsumer<BeginOrderActionExecution>
 {
-    private static readonly RequestTimeout PerLegTimeout = RequestTimeout.After(s: 5);
+    /// <summary>The longest one leg is awaited.</summary>
+    public static readonly TimeSpan LegTimeout = TimeSpan.FromSeconds(5);
+
+    /// <summary>The most legs one execution asks: the order, the stock, and a reversal.</summary>
+    public const int MaxLegs = 3;
+
+    private static readonly RequestTimeout PerLegTimeout = RequestTimeout.After(s: (int)LegTimeout.TotalSeconds);
 
     private const string OrderService = "order service";
     private const string InventoryService = "inventory service";

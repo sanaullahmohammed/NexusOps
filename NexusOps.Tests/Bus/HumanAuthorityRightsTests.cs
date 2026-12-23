@@ -18,10 +18,10 @@ public sealed class HumanAuthorityRightsTests
     private static bool CanWrite(string participant, string name) => Regex.IsMatch(name, Rights[participant].Write);
 
     [Fact]
-    public void The_five_human_authority_types_are_declared()
+    public void The_six_human_authority_types_are_declared()
     {
         Assert.Equal(
-            ["ApproveOrderAction", "InvestigateOrderRootCause", "RejectOrderAction", "RequestOrderCancellation", "RequestOrderRefund"],
+            ["ApproveOrderAction", "InvestigateOrderRootCause", "ListPendingOrderActions", "RejectOrderAction", "RequestOrderCancellation", "RequestOrderRefund"],
             HumanRoutes.Select(r => r.MessageType.Name).Order().ToArray());
     }
 
@@ -58,7 +58,7 @@ public sealed class HumanAuthorityRightsTests
     }
 
     [Fact]
-    public void The_agent_host_writes_nothing_but_its_five_types_and_its_own_reply_endpoint()
+    public void The_agent_host_writes_nothing_but_its_six_types_and_its_own_reply_endpoint()
     {
         var expected = HumanRoutes.Select(r => r.EntityName).Concat(["agent-host_bus_abc"]).ToHashSet();
         var other = BusDeclaration.Routes.Select(r => r.EntityName)

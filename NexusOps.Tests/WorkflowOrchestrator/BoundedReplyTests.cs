@@ -155,6 +155,7 @@ public sealed class BoundedReplyTests
                 .AddLogging(b => b.AddProvider(Logs))
                 .AddBusReplies(configuration)
                 .AddOrderActionMetrics()
+                .AddOrderActionLifecycle(configuration)
                 .AddMassTransitTestHarness(x =>
                 {
                     // One message at a time per saga endpoint: a reply that pinned its consumer

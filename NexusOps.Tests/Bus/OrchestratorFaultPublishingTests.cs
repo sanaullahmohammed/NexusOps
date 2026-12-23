@@ -46,8 +46,10 @@ public class OrchestratorFaultPublishingTests
         Assert.Equal(false, recorder.Sets["PublishFaults"]);
     }
 
-    [Fact]
-    public void The_registration_includes_the_endpoint_callback_and_it_turns_fault_publishing_off()
+    [Theory]
+    [InlineData("OrderActionExecution")]
+    [InlineData("PendingOrderActions")]
+    public void The_registration_includes_the_endpoint_callback_and_it_turns_fault_publishing_off(string endpointName)
     {
         var configuration = new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string?> { ["ConnectionStrings:rabbitmq"] = "amqp://dummy:dummy@localhost:5672" })
@@ -62,7 +64,7 @@ public class OrchestratorFaultPublishingTests
         var configurators = new[] { provider.GetRequiredService<Bind<IBus, IConfigureReceiveEndpoint>>().Value };
 
         var (endpoint, recorder) = NewEndpoint();
-        foreach (var configurator in configurators) configurator.Configure("OrderActionExecution", endpoint);
+        foreach (var configurator in configurators) configurator.Configure(endpointName, endpoint);
 
         Assert.Equal(false, recorder.Sets["PublishFaults"]);
     }

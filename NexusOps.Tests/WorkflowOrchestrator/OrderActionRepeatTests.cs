@@ -59,6 +59,7 @@ public sealed class OrderActionRepeatTests
             .AddLogging()
             .AddBusReplies(new ConfigurationBuilder().Build())
             .AddOrderActionMetrics()
+            .AddOrderActionLifecycle(new ConfigurationBuilder().Build())
             .AddMassTransitTestHarness(x =>
             {
                 x.AddSagaStateMachine<OA.OrderActionSaga, OA.OrderActionSagaState>().InMemoryRepository();

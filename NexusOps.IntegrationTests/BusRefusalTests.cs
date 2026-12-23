@@ -301,7 +301,8 @@ public sealed class BusRefusalTests(WorkflowOrchestratorFixture fixture)
     [Fact]
     public async Task InvestigationHappyPath_StillCompletes_UnderTheNewUsers()
     {
-        // ORD-0008: an order no other integration test uses. A read-only fan-out across all three domain services.
+        // ORD-0008: a read-only fan-out across all three domain services. It does not look at the order's status,
+        // so it does not matter that ApprovalLifecycleTests' case 4 refunds this order: it reads it either way.
         var result = (await fixture.RootCauseClient.GetResponse<RootCauseInvestigationResult>(
             new InvestigateOrderRootCause("ORD-0008"))).Message;
 

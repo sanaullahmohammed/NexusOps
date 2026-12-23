@@ -18,9 +18,13 @@ public static class ReconciliationReasons
     /// <summary>The reversal got no answer in time, or its send failed.</summary>
     public const string CompensationUnconfirmed = "compensation_unconfirmed";
 
-    /// <summary>All five reasons.</summary>
+    /// <summary>The execution did not report back within its limit.</summary>
+    public const string ExecutionUnconfirmed = "execution_unconfirmed";
+
+    /// <summary>All six reasons.</summary>
     public static IReadOnlyList<string> All { get; } =
     [
-        OrderUnconfirmed, RestockUnconfirmed, CompensationFailed, CompensationRefused, CompensationUnconfirmed
+        OrderUnconfirmed, RestockUnconfirmed, CompensationFailed, CompensationRefused, CompensationUnconfirmed,
+        ExecutionUnconfirmed
     ];
 }

@@ -42,7 +42,7 @@
 
 - [ ] **I. Cognition/Durability boundary** — Does the feature keep LLM reasoning in Agent Host and durable execution in WorkflowOrchestrator? No cross-responsibility?
 - [ ] **II. Curated tool boundaries** — Are all new domain capabilities expressed as high-level tool definitions in `NexusOps.Contracts`? No raw HTTP proxy tools?
-- [ ] **III. Approval-gated side effects** — Do all state-mutating operations route through `OrderActionSaga` with a human approval gate?
+- [ ] **III. Approval-gated side effects** — Do all state-mutating operations route through `OrderActionSaga` with a human approval gate? (Exempt: a notification that only reports that a requested action ended without being executed.)
 - [ ] **IV. Message-driven service integration** — Does saga-to-service communication use AMQP only? No direct HTTP from saga code to domain services?
 - [ ] **V. Domain isolation** — Does domain code in the core (AppHost, AgentHost, WorkflowOrchestrator) stay in the composition layer Principle V names? Does all other core code, and `NexusOps.Messaging` and `NexusOps.ServiceDefaults`, name no domain concept?
 - [ ] **VI. Observability first** — Do any new .NET services call `AddServiceDefaults()`? Are health checks registered in AppHost? Does any new Node.js service emit structured JSON logs?

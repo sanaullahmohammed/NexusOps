@@ -49,6 +49,7 @@ public sealed class BusDeclarationCoverageTests
         ("RequestProductFinding", typeof(ProductService.Consumers.RequestProductFindingConsumer)),
         ("OrderActionValidation", typeof(global::NexusOps.WorkflowOrchestrator.OrderAction.OrderActionValidationConsumer)),
         ("OrderActionExecution", typeof(global::NexusOps.WorkflowOrchestrator.OrderAction.OrderActionExecutionConsumer)),
+        ("PendingOrderActions", typeof(global::NexusOps.WorkflowOrchestrator.OrderAction.PendingOrderActionsConsumer)),
         ("InvestigationFanOut", typeof(global::NexusOps.WorkflowOrchestrator.OrderInvestigation.InvestigationFanOutConsumer)),
     ];
 
@@ -57,10 +58,10 @@ public sealed class BusDeclarationCoverageTests
     [Fact]
     public void The_message_contracts_are_found()
     {
-        // Guards the reflection filter: 25 records today, one of which is not a message.
+        // Guards the reflection filter: 28 records today, one of which is not a message.
         Assert.Contains(typeof(ApproveOrderAction), MessageTypes);
         Assert.Contains(typeof(InventoryRestockLine), MessageTypes);
-        Assert.Equal(25, MessageTypes.Length);
+        Assert.Equal(28, MessageTypes.Length);
     }
 
     [Fact]
@@ -86,10 +87,10 @@ public sealed class BusDeclarationCoverageTests
     }
 
     [Fact]
-    public void The_declaration_has_twenty_routes_and_four_response_types()
+    public void The_declaration_has_twenty_two_routes_and_five_response_types()
     {
-        Assert.Equal(20, BusDeclaration.Routes.Count);
-        Assert.Equal(4, BusDeclaration.ResponseTypes.Count);
+        Assert.Equal(22, BusDeclaration.Routes.Count);
+        Assert.Equal(5, BusDeclaration.ResponseTypes.Count);
     }
 
     [Fact]

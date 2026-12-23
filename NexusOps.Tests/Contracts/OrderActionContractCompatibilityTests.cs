@@ -52,9 +52,43 @@ public class OrderActionContractCompatibilityTests
     }
 
     [Fact]
-    public void ReconciliationReasons_holds_five_distinct_values()
+    public void ReconciliationReasons_holds_six_distinct_values()
     {
-        Assert.Equal(5, ReconciliationReasons.All.Count);
-        Assert.Equal(5, ReconciliationReasons.All.Distinct().Count());
+        Assert.Equal(6, ReconciliationReasons.All.Count);
+        Assert.Equal(6, ReconciliationReasons.All.Distinct().Count());
+        Assert.Contains("execution_unconfirmed", ReconciliationReasons.All);
+    }
+
+    [Fact]
+    public void Expired_travels_as_six_and_the_older_decision_values_keep_their_numbers()
+    {
+        var result = new OrderActionDecisionResult(Guid.NewGuid(), OrderActionDecisionOutcome.Expired, null, "m");
+        var json = JsonSerializer.Serialize(result, Options);
+        using (var doc = JsonDocument.Parse(json))
+            Assert.Equal(6, doc.RootElement.GetProperty("decisionStatus").GetInt32());
+        Assert.Equal(OrderActionDecisionOutcome.Expired, JsonSerializer.Deserialize<OrderActionDecisionResult>(json, Options)!.DecisionStatus);
+
+        Assert.Equal(0, (int)OrderActionDecisionOutcome.Approved);
+        Assert.Equal(1, (int)OrderActionDecisionOutcome.Rejected);
+        Assert.Equal(2, (int)OrderActionDecisionOutcome.AlreadyDecided);
+        Assert.Equal(3, (int)OrderActionDecisionOutcome.NotFound);
+        Assert.Equal(4, (int)OrderActionDecisionOutcome.SelfApprovalRefused);
+        Assert.Equal(5, (int)OrderActionDecisionOutcome.RequesterUnknown);
+    }
+
+    [Fact]
+    public void PendingOrderAction_without_its_optional_fields_reads_them_as_null()
+    {
+        var id = Guid.NewGuid();
+        var json = $$"""
+            {"approvalReference":"{{id}}","actionType":0,"orderId":"ORD-0001",
+             "requestedAt":"2026-12-23T10:00:00+00:00","expiresAt":"2026-12-24T10:00:00+00:00"}
+            """;
+        var item = JsonSerializer.Deserialize<PendingOrderAction>(json, Options)!;
+        Assert.Equal(id, item.ApprovalReference);
+        Assert.Null(item.Amount);
+        Assert.Null(item.RequestedByName);
+        Assert.Null(item.Reason);
+        Assert.Null(item.CannotApprove);
     }
 }
