@@ -44,7 +44,7 @@
 - [ ] **II. Curated tool boundaries** — Are all new domain capabilities expressed as high-level tool definitions in `NexusOps.Contracts`? No raw HTTP proxy tools?
 - [ ] **III. Approval-gated side effects** — Do all state-mutating operations route through `OrderActionSaga` with a human approval gate?
 - [ ] **IV. Message-driven service integration** — Does saga-to-service communication use AMQP only? No direct HTTP from saga code to domain services?
-- [ ] **V. Domain pluggability** — Is the orchestration core (AppHost, AgentHost, WorkflowOrchestrator) left domain-agnostic? No domain logic leaking into core?
+- [ ] **V. Domain isolation** — Does domain code in the core (AppHost, AgentHost, WorkflowOrchestrator) stay in the composition layer Principle V names? Does all other core code, and `NexusOps.Messaging` and `NexusOps.ServiceDefaults`, name no domain concept?
 - [ ] **VI. Observability first** — Do any new .NET services call `AddServiceDefaults()`? Are health checks registered in AppHost? Does any new Node.js service emit structured JSON logs?
 
 ## Project Structure
