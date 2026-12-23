@@ -60,6 +60,7 @@ public sealed class ApprovalEndpointTests
     [InlineData(OrderActionDecisionOutcome.AlreadyDecided)]
     [InlineData(OrderActionDecisionOutcome.NotFound)]
     [InlineData(OrderActionDecisionOutcome.Rejected)]
+    [InlineData(OrderActionDecisionOutcome.Expired)]
     public async Task OrdinaryOutcomes_Answer200_WithTheBodyUnchanged(OrderActionDecisionOutcome outcome)
     {
         await using var host = await ApprovalTestHost.StartAsync(approve: m => Result(m.ApprovalReference, outcome));
@@ -176,5 +177,105 @@ public sealed class ApprovalEndpointTests
         await host.PostAsync("approve", Guid.NewGuid(), BobToken);
 
         Assert.Empty(logs.Named("approval.refused"));
+    }
+
+    [Fact]
+    public async Task Expired_Answers200_WithTheMessagePassedThrough_AndLogsNoRefusal()
+    {
+        const string message = "The approval window for this action closed at 2026-12-24 09:15:03 UTC without a decision. Nothing was executed. Request the action again.";
+        var logs = new CapturingLoggerProvider();
+        await using var host = await ApprovalTestHost.StartAsync(
+            approve: m => new OrderActionDecisionResult(m.ApprovalReference, OrderActionDecisionOutcome.Expired, null, message),
+            logging: b => b.AddProvider(logs));
+        var id = Guid.NewGuid();
+
+        var response = await host.PostAsync("approve", id, BobToken);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var body = await response.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal((int)OrderActionDecisionOutcome.Expired, body.GetProperty("decisionStatus").GetInt32());
+        Assert.Equal(JsonValueKind.Null, body.GetProperty("executionOutcome").ValueKind);
+        Assert.Equal(message, body.GetProperty("message").GetString());
+        Assert.Empty(logs.Named("approval.refused"));
+    }
+
+    [Fact]
+    public async Task Reject_OfAnExpiredAction_Answers200_WithTheMessagePassedThrough_AndLogsNoRefusal()
+    {
+        const string message = "The approval window for this action closed at 2026-12-24 09:15:03 UTC without a decision. Nothing was executed. Request the action again.";
+        var logs = new CapturingLoggerProvider();
+        await using var host = await ApprovalTestHost.StartAsync(
+            reject: m => new OrderActionDecisionResult(m.ApprovalReference, OrderActionDecisionOutcome.Expired, null, message),
+            logging: b => b.AddProvider(logs));
+
+        var response = await host.PostAsync("reject", Guid.NewGuid(), BobToken, query: "?reason=late");
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var body = await response.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal((int)OrderActionDecisionOutcome.Expired, body.GetProperty("decisionStatus").GetInt32());
+        Assert.Equal(message, body.GetProperty("message").GetString());
+        Assert.Empty(logs.Named("approval.refused"));
+    }
+
+    [Theory]
+    [InlineData("Plain reason")]
+    [InlineData("Line one\nline two\r\nline three")]
+    [InlineData("Broken \U0001F4E6 \U0001F4E6 emoji")]
+    public async Task Reject_WithAReasonOf500Characters_ReachesTheBusUnchanged(string seed)
+    {
+        var reason = seed.Length >= 500 ? seed[..500] : seed + new string('x', 500 - seed.Length);
+        // Never cut a surrogate pair in two.
+        if (char.IsHighSurrogate(reason[^1]))
+        {
+            reason = reason[..^1] + "x";
+        }
+
+        Assert.Equal(500, reason.Length);
+        await using var host = await ApprovalTestHost.StartAsync(reject: m => Result(m.ApprovalReference, OrderActionDecisionOutcome.Rejected));
+
+        var response = await host.PostAsync("reject", Guid.NewGuid(), BobToken, query: "?reason=" + Uri.EscapeDataString(reason));
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal(reason, Assert.Single(host.Rejections).Reason);
+    }
+
+    [Fact]
+    public async Task Reject_WithAReasonOf501Characters_Answers400_AndSendsNothing()
+    {
+        await using var host = await ApprovalTestHost.StartAsync(reject: m => Result(m.ApprovalReference, OrderActionDecisionOutcome.Rejected));
+
+        var response = await host.PostAsync("reject", Guid.NewGuid(), BobToken, query: "?reason=" + new string('x', 501));
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        var body = await response.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal("The reason must be at most 500 characters.", Assert.Single(body.GetProperty("errors").GetProperty("reason").EnumerateArray()).GetString());
+        Assert.Empty(host.Received);
+    }
+
+    [Fact]
+    public async Task Reject_WithANulCharacter_Answers400_AndSendsNothing()
+    {
+        await using var host = await ApprovalTestHost.StartAsync(reject: m => Result(m.ApprovalReference, OrderActionDecisionOutcome.Rejected));
+
+        var response = await host.PostAsync("reject", Guid.NewGuid(), BobToken, query: "?reason=bad%00reason");
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        var body = await response.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal("The reason must not contain a NUL character.", Assert.Single(body.GetProperty("errors").GetProperty("reason").EnumerateArray()).GetString());
+        Assert.Empty(host.Received);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("?reason=")]
+    [InlineData("?reason=%20%20%20")]
+    public async Task Reject_WithNoReasonOrABlankOne_AnswersAsToday(string query)
+    {
+        await using var host = await ApprovalTestHost.StartAsync(reject: m => Result(m.ApprovalReference, OrderActionDecisionOutcome.Rejected));
+
+        var response = await host.PostAsync("reject", Guid.NewGuid(), BobToken, query: query);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Single(host.Rejections);
     }
 }

@@ -11,7 +11,7 @@ Ships with one domain, **E-Commerce Operations**. The orchestration core names t
 NexusOps is a proof-of-concept that translates patterns from fintech operations engineering into agentic-AI workflow design. Three patterns carry over directly:
 
 - **Multi-source aggregation → investigation fan-out.** Reconciling an incident across trading, settlement, and reference-data systems maps to `OrderInvestigationSaga` fanning out reads across Order, Inventory, and Product services in parallel and returning partial results under degradation.
-- **Maker-checker approval → the human approval gate.** Financial operations rarely let one actor both propose and execute a state-changing action. `OrderActionSaga` encodes the same discipline: any mutation (refund, cancel) pauses in an `AwaitingApproval` state until a human approves it — the notification that reports the outcome afterward isn't a second approval step of its own, it inherits that same decision as its consent (see [Key Design Decisions](#key-design-decisions)).
+- **Maker-checker approval → the human approval gate.** Financial operations rarely let one actor both propose and execute a state-changing action. `OrderActionSaga` encodes the same discipline: any mutation (refund, cancel) pauses in an `AwaitingApproval` state until a human approves it — the notification that reports the outcome afterward isn't a second approval step of its own, it inherits that same decision as its consent (see [Key Design Decisions](#key-design-decisions)). An action that nobody decides in time expires, and nothing is executed.
 - **Compensation on partial failure → saga compensation.** Reversing a partially-applied write when a downstream leg fails is the same shape whether the leg is a trade settlement or a refund whose confirmation notification never sent.
 
 The AI agent supplies the natural-language front end; the saga orchestrator supplies the durability guarantees an operations team would expect from any system that touches money or inventory. Curated tools stand in for a governed API surface — the agent gets named capabilities, never raw database or endpoint access.
@@ -128,7 +128,7 @@ The sample domain simulates the backend systems of an e-commerce platform. A use
 
 **Inventory Service** — Stock levels per product. Supports investigation queries like "why was this order delayed" (stock was zero at time of order).
 
-**Notification Service** — Consumes `NotificationRequested`, published on every `OrderActionSaga` terminal outcome that follows a human decision (rejected; executed, failed, or failed-and-compensated after approval — a pre-approval validation failure publishes none), and logs one structured JSON line per outcome. Built in Node.js/TypeScript (no framework, just `amqplib`) to demonstrate polyglot interop with MassTransit's wire protocol.
+**Notification Service** — Consumes `NotificationRequested`, published on every `OrderActionSaga` terminal outcome that follows a human decision (rejected; executed, failed, failed-and-compensated or requires-reconciliation after approval), and when an action expires undecided. The expiry is the only outcome notified without a decision; a pre-approval validation failure publishes none. The service logs one structured JSON line per notification. Built in Node.js/TypeScript (no framework, just `amqplib`) to demonstrate polyglot interop with MassTransit's wire protocol.
 
 ### Example Queries
 
@@ -240,7 +240,7 @@ A request without a valid token gets `401` (and a token without the endpoint's r
 
 ### Caller authentication
 
-`POST /api/chat`, `DELETE /api/chat/sessions/{sessionId}` and the two approval endpoints need a bearer token. `/health`, and in Development `/alive`, `/openapi/v1.json` and `/scalar`, stay anonymous. Chat and session ending need the `NexusOps.Chat` role; approving and rejecting need `NexusOps.Approver`. Every refused credential (missing, malformed, expired, wrongly signed, wrong issuer or audience, no subject claim) gets the same `401` with `WWW-Authenticate: Bearer` and an empty body, so a caller cannot learn why. The refusal happens before the rate limiter, the model and the bus. No setting turns authentication off.
+`POST /api/chat`, `DELETE /api/chat/sessions/{sessionId}` and the three approval endpoints need a bearer token. `/health`, and in Development `/alive`, `/openapi/v1.json` and `/scalar`, stay anonymous. Chat and session ending need the `NexusOps.Chat` role; listing what waits for a decision, approving and rejecting need `NexusOps.Approver`. Every refused credential (missing, malformed, expired, wrongly signed, wrong issuer or audience, no subject claim) gets the same `401` with `WWW-Authenticate: Bearer` and an empty body, so a caller cannot learn why. The refusal happens before the rate limiter, the model and the bus. No setting turns authentication off.
 
 Configure exactly one mode under `Authentication:Schemes:Bearer`. Env-var forms are `Authentication__Schemes__Bearer__<Key>`, for example `__Authority` and `__ValidAudiences__0`.
 
@@ -258,7 +258,7 @@ Configure exactly one mode under `Authentication:Schemes:Bearer`. Env-var forms 
 | `NameClaimType` | `name` | `unique_name` | A display name, recorded for audit and never compared |
 | `RoleClaimType` | `roles` | `role` | The claim holding role names |
 | `ChatRole` | `NexusOps.Chat` | same | Permits chatting and ending one's own session |
-| `ApproverRole` | `NexusOps.Approver` | same | Permits approving and rejecting |
+| `ApproverRole` | `NexusOps.Approver` | same | Permits listing pending actions, approving and rejecting |
 
 On **Entra ID**, set `CallerAuthentication:SubjectClaimType` to `oid`: Entra's `sub` differs per client application, so the same person would look like several callers. Use the same care with any issuer that issues pairwise subjects.
 
@@ -315,7 +315,7 @@ Notes:
 
 **Curated tools over raw Swagger.** The LLM sees high-level tools like `investigate_order_anomaly` instead of `GET /orders?status=delayed`. Better tool selection, simpler prompts, safer boundaries.
 
-**Side effects require approval.** Any operation that changes real-world state (refund, cancellation) goes through the OrderActionSaga with a human approval gate. Read operations auto-execute. The approver must be someone other than the requester. (The saga's terminal-outcome notification carries that same approve/reject decision as its consent, not a separate gate of its own — verified against `OrderActionSaga.cs` in `specs/010-constitution-reconciliation/`; the one terminal outcome with no prior human decision, a pre-approval validation failure, publishes no notification at all.)
+**Side effects require approval.** Any operation that changes real-world state (refund, cancellation) goes through the OrderActionSaga with a human approval gate. Read operations auto-execute. The approver must be someone other than the requester. (The saga's terminal-outcome notification carries that same approve/reject decision as its consent, not a separate gate of its own. There is one exception, which Principle III of the [constitution](.specify/memory/constitution.md) allows: the notification that an action expired undecided. It only reports that nothing was executed. A pre-approval validation failure publishes no notification at all.)
 
 **Each service has its own bus identity.** Every service connects to RabbitMQ under its own user, with rights limited to the messages it handles: only the agent host can request or decide, and only the orchestrator can execute. The broker enforces this, so a compromised domain service cannot approve its own refund or send an execution command. Residual risk: a compromised agent host, or a leak of its broker credential, can still state any identity. See [ISSUES.md SEC-6](ISSUES.md#sec-6).
 
@@ -371,11 +371,13 @@ Fans out to Order, Inventory, and Product services simultaneously, each bounded 
 
 **Status:** Implemented (feature 006).
 
-Handles operations with real-world side effects (refund, cancellation) through a mandatory human approval gate. Six states:
+Handles operations with real-world side effects (refund, cancellation) through a mandatory human approval gate. Seven states:
 
 ```
-Validating → AwaitingApproval → Executing → Completed | Rejected | Failed
+Validating → AwaitingApproval → Executing → Completed | Rejected | Expired | Failed
 ```
+
+`Rejected` and `Expired` are reached from `AwaitingApproval`, without an execution.
 
 The requester (the authenticated caller whose chat made the request, never anything the model supplies) and the decider (the authenticated caller of `/approve` or `/reject`) are recorded on the saga. An approver may not approve their own request: that gets `403` with outcome `SelfApprovalRefused`, and the action stays pending for another approver. A requester may still reject their own action. An action requested before requesters were recorded gets `409` with outcome `RequesterUnknown` on approve; it must be rejected and requested again. A rejection never produces either refusal.
 
@@ -387,7 +389,7 @@ identities, so self-approval would go unchecked until the orchestrator is upgrad
 from before the upgrade have no recorded requester: approving one answers `409 RequesterUnknown`, so
 reject it and request it again.
 
-Parks in `AwaitingApproval` until a human calls `POST /api/approvals/{id}/approve` or `/reject`. A reject transitions straight to the terminal `Rejected` state, and no mutation ever happens before that. On approval, `Executing` runs synchronously behind the request. It finalizes in `Completed` or `Failed` depending on the reported `OrderActionExecutionOutcome`. That outcome, not a saga state, is what a caller actually sees. There are four:
+Parks in `AwaitingApproval` until a human calls `POST /api/approvals/{id}/approve` or `/reject`, or until the approval window closes (24 hours by default). A reject transitions straight to the terminal `Rejected` state, and no mutation ever happens before that. On approval, `Executing` runs synchronously behind the request. It finalizes in `Completed` or `Failed` depending on the reported `OrderActionExecutionOutcome`. That outcome, not a saga state, is what a caller actually sees. There are four:
 
 | Outcome | Meaning | Saga state |
 |---|---|---|
@@ -396,7 +398,75 @@ Parks in `AwaitingApproval` until a human calls `POST /api/approvals/{id}/approv
 | `FailedAndCompensated` | The order changed, the stock release failed (confirmed), and the reversal was confirmed. | `Failed` |
 | `RequiresReconciliation` | A change was made, or may have been, and the workflow could not confirm that it was completed or reverted. | `Failed` |
 
-Every leg recognises a repeat by the action's reference, so a redelivered command reports what already happened and never applies a second time. A reversal undoes only the change this action made. An outcome the workflow cannot confirm is never reported as done: a timeout on a leg is left uncompensated, since compensating an operation that might still succeed risks a worse inconsistency, and it ends as `RequiresReconciliation`. Each outcome carries a description that says which legs were confirmed, which failed and which are unconfirmed. `/approve` answers `200` with the same shape for all four, and a later `/approve` or `/reject` answers `AlreadyDecided` with the recorded outcome and description. A notification is published on every terminal outcome that follows a human decision (`Rejected`, `Completed`, `Failed`-via-execution); the one path with no prior decision, a pre-approval validation failure landing in `Failed`, publishes none.
+Every leg recognises a repeat by the action's reference, so a redelivered command reports what already happened and never applies a second time. A reversal undoes only the change this action made. An outcome the workflow cannot confirm is never reported as done: a timeout on a leg is left uncompensated, since compensating an operation that might still succeed risks a worse inconsistency, and it ends as `RequiresReconciliation`. Each outcome carries a description that says which legs were confirmed, which failed and which are unconfirmed. `/approve` answers `200` with the same shape for all four, and a later `/approve` or `/reject` answers `AlreadyDecided` with the recorded outcome and description. A notification is published on every terminal outcome that follows a human decision (`Rejected`, `Completed`, `Failed`-via-execution), and when an action expires. The expiry's is the only notification that no decision precedes. A pre-approval validation failure landing in `Failed` publishes none.
+
+#### Finding what waits for a decision
+
+`GET /api/approvals?status=pending` lists the waiting actions for an approver, oldest request first:
+
+```bash
+curl "http://localhost:<port>/api/approvals?status=pending" -H "Authorization: Bearer $TOKEN"
+```
+
+```json
+{
+  "items": [
+    {
+      "approvalReference": "7d6910f8-228d-4454-965f-ad8de7ff165c",
+      "actionType": "Refund",
+      "orderId": "ORD-0004",
+      "amount": 25.00,
+      "requestedByName": "alice",
+      "reason": "Arrived damaged",
+      "requestedAt": "2026-12-23T09:15:02.123456+00:00",
+      "expiresAt": "2026-12-24T09:15:03.654321+00:00",
+      "cannotApprove": null
+    }
+  ],
+  "totalPending": 1
+}
+```
+
+- There are at most 50 items. `totalPending` counts every waiting action, so a higher number means the list was cut off.
+- `cannotApprove` is null if you can approve the action. `own_request` means that you requested it, so another approver must decide it, though you can still reject it. `requester_unknown` means that no requester is recorded: reject it and request it again.
+- `pending` is the only supported status; anything else answers `400`. If the list could not be read, the answer is `504` or `503`, never an empty list.
+- The list shows the requester's display name and the reason of the request, so it needs the approver role. It is not a tool of the AI agent.
+
+#### Expiry
+
+An action that nobody decides within the approval window ends as `Expired`. Nothing is executed, and one notification says so. The saga checks the deadline itself when a decision arrives, so a late approval can never execute the action, even if the periodic check has not found it yet. `/approve` and `/reject` then answer `200` with `"decisionStatus": "Expired"` and the time at which the window closed. The action has to be requested again.
+
+Two more limits keep an action from being stuck:
+- an approved action whose execution does not report back within 120 seconds ends as `RequiresReconciliation`, with the reason `execution_unconfirmed`. It is never executed again. If the real result still arrives, it corrects the record once, and a second notification carries it;
+- a request whose validation does not report back within 30 seconds ends as `Failed`, without a notification.
+
+The orchestrator's settings for this live under `OrderAction`. All are optional whole numbers, checked at startup: a value outside its range stops the orchestrator and names the key. Env-var form is `OrderAction__<Key>`.
+
+| Setting | Default | Valid | Meaning |
+|---|---|---|---|
+| `ApprovalWindowMinutes` | `1440` (24 h) | 1–43200 | how long an action may wait for a decision. A change applies to actions that start waiting after it |
+| `ExecutionTimeoutSeconds` | `120` | 30–3600 | how long an approved action may go without reporting back. The longest execution, with every retry, takes about 76 s |
+| `ValidationTimeoutSeconds` | `30` | 15–600 | the same for the validation of a request |
+| `SweepIntervalSeconds` | `15` | 1–30 | how often deadlines are checked |
+
+Three metrics on the meter `NexusOps.WorkflowOrchestrator.OrderAction` show the queue: the counter `nexusops.order_action.expired` (tag `action_type`), and the gauges `nexusops.order_action.pending` and `nexusops.order_action.pending.oldest_age` (seconds). An oldest age near the approval window means that requests are about to expire undecided: find them with the list above. A gauge with no value means that the last check could not read the database, which is not the same as `0`. With several orchestrators, each reports the whole queue, so take the maximum and not the sum.
+
+Two alerts to start with, to be adjusted to how fast your approvers work:
+- the oldest age is above 75% of the approval window (18 hours, or 64,800 seconds, by default): somebody has to decide;
+- `order_action.sweep_failed` appears three times in a row (about 45 seconds by default): deadlines are not being checked, so look at the database and the bus. Late decisions are still refused in the meantime.
+
+Deadlines are set and checked with the orchestrator's clock, so keep it synchronised. A clock that is corrected while an action is open, or that differs from a second orchestrator's, moves the end of that action by the same amount.
+
+#### The reason of a rejection
+
+`/reject` takes an optional `reason` of up to 500 characters:
+
+```bash
+curl -X POST -G "http://localhost:<port>/api/approvals/$REF/reject" \
+  --data-urlencode "reason=Duplicate of ORD-0004" -H "Authorization: Bearer $TOKEN"
+```
+
+It is stored word for word beside the decider and added to the notification. A longer one, or one with a NUL character, answers `400`, and the action keeps waiting. The reason is part of the request's address, which a proxy may log, and notification-service logs it with the notification. **Put nothing confidential in it.**
 
 #### When an action needs reconciliation
 
@@ -415,10 +485,10 @@ FROM "OrderActionSagaState"
 WHERE "ExecutionOutcome" = 'RequiresReconciliation'
 ORDER BY "CompletedAt";
 
--- 2. Actions executing for more than two minutes (the legs' worst case is 15 s)
+-- 2. Actions still executing one minute after the limit (120 s by default)
 SELECT "CorrelationId", "OrderId", "ActionType", "DecidedAt"
 FROM "OrderActionSagaState"
-WHERE "CurrentState" = 'Executing' AND "DecidedAt" < now() - interval '2 minutes'
+WHERE "CurrentState" = 'Executing' AND "DecidedAt" < now() - interval '3 minutes'
 ORDER BY "DecidedAt";
 ```
 
@@ -429,7 +499,16 @@ ORDER BY "DecidedAt";
 | `compensation_refused` | The reversal answered that it would not undo the change. | `GET /orders/{id}` (is it still cancelled?) and the stock. | Revert the order, or release the stock, so that the two agree. |
 | `compensation_failed` | The reversal faulted. | As above. | As above. |
 | `compensation_unconfirmed` | The reversal got no answer in time, or its send failed. | As above. | As above. |
-| Query 2: stuck in `Executing` | The execution never reported back. | The orchestrator's `OrderActionExecution_error` queue and log, then the order and the stock. | As above. The row stays `Executing`: nothing expires it yet. |
+| `execution_unconfirmed` | The execution did not report back within its limit. | Run query 1 again: a late result may have corrected the record. If the reason is still this one, look at the orchestrator's `OrderActionExecution` queue. While it holds a message, the execution can still run, so wait. Then `GET /orders/{id}` and, for a cancellation, `GET /inventory/{sku}` for each line. | If nothing changed, the requester asks again. If only part of a cancellation was made, release the stock or revert the order. |
+
+**After reconciling by hand, do not move the action's message back from `OrderActionExecution_error`.** The order step would answer from its record, and the stock would be released a second time.
+
+A record with the reason `execution_unconfirmed` can still change: the first real result that arrives replaces it, logs `order_action.outcome_corrected` and sends one more notification. The counter does not go down again.
+
+Query 2 should be empty. A row in it does not mean a lost execution, because the limit ends those. It means that the deadlines are not being checked, or that the limit has started again:
+- `order_action.sweep_failed` in the orchestrator's log: the database or the bus is unavailable;
+- the orchestrator keeps restarting. Each start gives an executing action the full limit again, so fix the restarts;
+- it started less than the limit ago, or a longer limit is configured.
 
 The domain services keep their orders and their per-action ledgers in memory. After a domain-service restart the orders are back at their seed state and the ledgers are empty, so a repeat of an action from before the restart applies again.
 
@@ -446,6 +525,27 @@ The contract changes are additive: a new outcome value, and two optional fields.
 4. the workflow orchestrator, which applies the `AddExecutionDetailAndReconciliationReason` migration at start. The new columns are nullable, so an older orchestrator ignores them.
 
 Locally, the AppHost restarts everything together. A new orchestrator with an old AgentHost still works: `/approve` writes the new outcome as the bare number `3`. Old domain services with a new orchestrator work, but no better than before: a false `FailedAndCompensated` is still possible, and a repeat still answers "already refunded". An action pending at upgrade is decided and executed under the new code. A row finished before the upgrade keeps its outcome, and `AlreadyDecided` reads it. This is separate from the identity upgrade described above.
+
+**Approval lifecycle (feature 032).** Roll out in this order:
+1. the broker definitions. Without them the new orchestrator's saga endpoint does not start, and its bus reports `Unhealthy`;
+2. a decision about old pending actions. At its first start, the new orchestrator expires every action that has waited longer than the window, and sends one notification for each. To keep them, set `OrderAction__ApprovalWindowMinutes` high enough first, and lower it again only once they are decided. This query shows how long each has waited:
+
+   ```sql
+   SELECT "CorrelationId", "OrderId", "ActionType", now() - "RequestedAt" AS waiting
+   FROM "OrderActionSagaState" WHERE "CurrentState" = 'AwaitingApproval' ORDER BY "RequestedAt";
+   ```
+
+3. the workflow orchestrator. Stop the old one before starting the new one: an old one beside it can still approve an action past its deadline. The new one applies the `AddApprovalDeadlineAndRejectionReason` migration at start (two nullable columns and an index);
+4. AgentHost. Until then `Expired` shows as the bare number `6`, and there is no list.
+
+About five minutes after the orchestrator's start, the upgrade has worked if:
+- the query in step 2 shows no action that has waited longer than the window. More than 2,000 overdue actions take longer, at about 2,000 a minute;
+- the log has an `order_action.expired` line for each action that expired, and `order_action.sweep_failed` does not keep appearing;
+- query 2 of the [runbook](#when-an-action-needs-reconciliation) is empty. Query 1 may list actions that were stuck in `Executing` before, now with the reason `execution_unconfirmed`: follow the runbook for each;
+- `nexusops.order_action.pending` has a value, and `GET /api/approvals?status=pending` answers `200` once AgentHost is replaced;
+- the broker's log has no `access_refused`.
+
+The domain services and notification-service do not change. To roll back, put the old orchestrator back and then the old AgentHost. The columns, the index and the rights can stay. An expired action still cannot execute: the old version does not know the state, and answers a decision on one with `500`. Waiting actions stop expiring, and an execution that never reports back stays `Executing` again.
 
 
 ---
@@ -478,6 +578,8 @@ dotnet test NexusOps.IntegrationTests/NexusOps.IntegrationTests.csproj
 ```
 
 The suite runs under the same per-service bus identities as the application: its scenarios connect as `agent-host`, a refusal test checks that another service's credential is refused (`403`) when it publishes an approval or an execution command and that the order is left unchanged, and a users test checks that every participant's connection string opens a connection. The offline suite also covers the bus declaration, the generated rights, the AppHost wiring and bounded saga replies.
+
+The approval lifecycle has its own cases too. Offline, `NexusOps.Tests` moves a clock through every deadline: the expiry by the periodic check and by the approval gate, the limits on an execution and a validation, a late real result, every message in every state, the periodic check when the database or the bus fails or hangs, the queries against the one deadline policy, the list and its endpoint, and the rejection reason and its limits. `NexusOps.IntegrationTests` adds real-bus cases: an action expires, 100 approvals meet their deadline and each ends either executed or expired but never both, an execution with no message left ends as `execution_unconfirmed`, an approver finds an action through the list, and a rejection keeps its reason.
 
 The mutation legs have their own cases. Offline, `NexusOps.Tests` covers the per-action ledgers of order-service and inventory-service (a repeat, a concurrent pair, a reversal that undoes only its own change), every row of the saga's outcome table with its exact description, the `RequiresReconciliation` log and counter, a repeated completion, contract compatibility with older messages, and the rights and `PublishFaults` settings that set failed messages aside. `NexusOps.IntegrationTests` adds real-bus cases: a repeated approval executes once, a poisoned message is set aside in `_error` while another approval executes, and a failing request's fault reaches its caller within seconds. The poisoned-message case also reads the broker's log and checks that it refused nothing.
 

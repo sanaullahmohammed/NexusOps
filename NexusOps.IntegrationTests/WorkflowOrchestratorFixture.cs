@@ -1,14 +1,17 @@
 using Aspire.Hosting;
 using Aspire.Hosting.ApplicationModel;
 using Aspire.Hosting.Testing;
+using System.Net.Http.Json;
 using System.Security.Cryptography;
 using MassTransit;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using NexusOps.Contracts.Bus;
+using NexusOps.Contracts.Dtos;
 using NexusOps.Contracts.Messages;
 using NexusOps.Messaging;
 using Npgsql;
+using NpgsqlTypes;
 
 namespace NexusOps.IntegrationTests;
 
@@ -74,7 +77,22 @@ public sealed class WorkflowOrchestratorFixture : IAsyncLifetime
     private static readonly RequestTimeout ApproveTimeout = RequestTimeout.After(s: 45);
     private static readonly RequestTimeout RejectTimeout = RequestTimeout.After(s: 20);
 
+    private static readonly RequestTimeout ListTimeout = RequestTimeout.After(s: 20);
+
     private static readonly TimeSpan StartupTimeout = TimeSpan.FromMinutes(5);
+
+    /// <summary>
+    /// The orchestrator's periodic check runs every second here (default 15 s), so an expiry shows within
+    /// seconds. Settings reach the process as <c>OrderAction__&lt;Key&gt;</c> (feature 032, T001 fact 2).
+    /// </summary>
+    public const int SweepIntervalSeconds = 1;
+
+    /// <summary>
+    /// The execution limit, at its smallest valid value (default 120 s). An execution that never reports
+    /// back ends after this long, counted from the orchestrator's start at the earliest; the text of that
+    /// outcome names it.
+    /// </summary>
+    public const int ExecutionTimeoutSeconds = 30;
 
     private DistributedApplication _app = null!;
     private IHost _busHost = null!;
@@ -96,18 +114,60 @@ public sealed class WorkflowOrchestratorFixture : IAsyncLifetime
     public IRequestClient<RejectOrderAction> RejectClient =>
         _busHost.Services.GetRequiredService<IRequestClient<RejectOrderAction>>();
 
+    public IRequestClient<ListPendingOrderActions> ListClient =>
+        _busHost.Services.GetRequiredService<IRequestClient<ListPendingOrderActions>>();
+
     /// <summary>
     /// One <c>OrderActionSagaState</c> row, as the saga persisted it: the state, who requested the
     /// action and who decided it (feature 025, FR-020). Every identity part is null when unrecorded.
     /// Since feature 030 it also carries the recorded outcome (by name) and, for a
-    /// <c>RequiresReconciliation</c> outcome, its reason.
+    /// <c>RequiresReconciliation</c> outcome, its reason. Since feature 032 it carries the deadline for a
+    /// decision, the rejection's reason, the execution's description and the time it ended.
     /// </summary>
     public sealed record OrderActionRow(
         string CurrentState,
         string? RequestedByIssuer, string? RequestedBySubject, string? RequestedByName,
         string? DecidedByIssuer, string? DecidedBySubject, string? DecidedByName,
         DateTimeOffset? DecidedAt,
-        string? ExecutionOutcome = null, string? ReconciliationReason = null);
+        string? ExecutionOutcome = null, string? ReconciliationReason = null,
+        DateTimeOffset? ApprovalExpiresAt = null, string? RejectionReason = null,
+        string? ExecutionDetail = null, DateTimeOffset? CompletedAt = null);
+
+    private const string OrderActionRowColumns =
+        """
+        "CorrelationId", "CurrentState", "RequestedByIssuer", "RequestedBySubject", "RequestedByName",
+        "DecidedByIssuer", "DecidedBySubject", "DecidedByName", "DecidedAt",
+        "ExecutionOutcome", "ReconciliationReason", "ApprovalExpiresAt", "RejectionReason",
+        "ExecutionDetail", "CompletedAt"
+        """;
+
+    private async Task<NpgsqlConnection> OpenWorkflowDatabaseAsync()
+    {
+        var connectionString = await _app.GetConnectionStringAsync("workfloworchestrator")
+            ?? throw new InvalidOperationException("The workfloworchestrator connection string is unavailable.");
+
+        var connection = new NpgsqlConnection(connectionString);
+        try
+        {
+            await connection.OpenAsync();
+            return connection;
+        }
+        catch
+        {
+            await connection.DisposeAsync();
+            throw;
+        }
+    }
+
+    private static (Guid Reference, OrderActionRow Row) ReadRow(NpgsqlDataReader reader)
+    {
+        string? Text(int i) => reader.IsDBNull(i) ? null : reader.GetString(i);
+        DateTimeOffset? Time(int i) => reader.IsDBNull(i) ? null : reader.GetFieldValue<DateTimeOffset>(i);
+
+        return (reader.GetGuid(0), new OrderActionRow(
+            reader.GetString(1), Text(2), Text(3), Text(4), Text(5), Text(6), Text(7),
+            Time(8), Text(9), Text(10), Time(11), Text(12), Text(13), Time(14)));
+    }
 
     /// <summary>
     /// Reads the saga row for <paramref name="correlationId"/> straight from PostgreSQL, or null when
@@ -115,31 +175,115 @@ public sealed class WorkflowOrchestratorFixture : IAsyncLifetime
     /// </summary>
     public async Task<OrderActionRow?> ReadOrderActionRowAsync(Guid correlationId)
     {
-        var connectionString = await _app.GetConnectionStringAsync("workfloworchestrator")
-            ?? throw new InvalidOperationException("The workfloworchestrator connection string is unavailable.");
+        var rows = await ReadOrderActionRowsAsync([correlationId]);
+        return rows.TryGetValue(correlationId, out var row) ? row : null;
+    }
 
-        await using var connection = new NpgsqlConnection(connectionString);
-        await connection.OpenAsync();
+    /// <summary>
+    /// Reads the saga rows for the given references in one query. A reference with no row is absent from
+    /// the result.
+    /// </summary>
+    public async Task<IReadOnlyDictionary<Guid, OrderActionRow>> ReadOrderActionRowsAsync(IReadOnlyCollection<Guid> correlationIds)
+    {
+        await using var connection = await OpenWorkflowDatabaseAsync();
         await using var command = new NpgsqlCommand(
-            """
-            SELECT "CurrentState", "RequestedByIssuer", "RequestedBySubject", "RequestedByName",
-                   "DecidedByIssuer", "DecidedBySubject", "DecidedByName", "DecidedAt",
-                   "ExecutionOutcome", "ReconciliationReason"
-            FROM "OrderActionSagaState" WHERE "CorrelationId" = @id
-            """, connection);
-        command.Parameters.AddWithValue("id", correlationId);
+            $"SELECT {OrderActionRowColumns} FROM \"OrderActionSagaState\" WHERE \"CorrelationId\" = ANY(@ids)", connection);
+        command.Parameters.Add(new NpgsqlParameter("ids", NpgsqlDbType.Array | NpgsqlDbType.Uuid) { Value = correlationIds.ToArray() });
 
+        var rows = new Dictionary<Guid, OrderActionRow>();
         await using var reader = await command.ExecuteReaderAsync();
-        if (!await reader.ReadAsync())
+        while (await reader.ReadAsync())
         {
-            return null;
+            var (reference, row) = ReadRow(reader);
+            rows[reference] = row;
         }
 
-        string? Text(int i) => reader.IsDBNull(i) ? null : reader.GetString(i);
-        return new OrderActionRow(
-            reader.GetString(0), Text(1), Text(2), Text(3), Text(4), Text(5), Text(6),
-            reader.IsDBNull(7) ? null : reader.GetFieldValue<DateTimeOffset>(7),
-            Text(8), Text(9));
+        return rows;
+    }
+
+    /// <summary>
+    /// Runs one SQL statement against the orchestrator's database, with its values as parameters, and
+    /// fails the test unless it changed exactly <paramref name="expectedRows"/> rows. A test that moves a
+    /// deadline or a state this way thereby proves it moved the rows it meant to, and no others. The
+    /// failure names the count only, never a value.
+    /// </summary>
+    public async Task ExecuteSqlAsync(string sql, int expectedRows, params NpgsqlParameter[] parameters)
+    {
+        await using var connection = await OpenWorkflowDatabaseAsync();
+        await using var command = new NpgsqlCommand(sql, connection);
+        command.Parameters.AddRange(parameters);
+
+        var changed = await command.ExecuteNonQueryAsync();
+        Assert.True(changed == expectedRows, $"The statement changed {changed} row(s); expected {expectedRows}.");
+    }
+
+    /// <summary>The order as the order service shows it now.</summary>
+    public async Task<OrderSummary> GetOrderAsync(string orderId)
+    {
+        using var client = CreateOrderServiceClient();
+        return await client.GetFromJsonAsync<OrderSummary>($"/orders/{orderId}")
+            ?? throw new InvalidOperationException($"{orderId} was not returned.");
+    }
+
+    private readonly SemaphoreSlim _tapGate = new(1, 1);
+    private NotificationTap? _tap;
+
+    /// <summary>
+    /// The one reader of <c>notification-service</c>'s queue for the whole run, started on first use. The
+    /// queue exists from then on, and keeps every notification of every test, so ask it by reference. A
+    /// test that needs a notification starts the tap before it requests its action: a notification
+    /// published while no queue is bound is not kept.
+    /// </summary>
+    public async Task<NotificationTap> GetNotificationTapAsync()
+    {
+        await _tapGate.WaitAsync();
+        try
+        {
+            return _tap ??= await NotificationTap.StartAsync(await GetBusConnectionStringAsync(BusParticipant.NotificationService));
+        }
+        finally
+        {
+            _tapGate.Release();
+        }
+    }
+
+    /// <summary>
+    /// The lines of the broker's console log that mention <c>access_refused</c>, read through the
+    /// AppHost's own log stream for the <c>rabbitmq</c> resource. The stream replays the log from the
+    /// start and then waits, so the read ends when it has gone quiet. It fails the test, rather than
+    /// reporting zero, if the log cannot be read at all.
+    /// </summary>
+    public async Task<IReadOnlyList<string>> ReadBrokerRefusalsAsync()
+    {
+        var logs = _app.Services.GetRequiredService<ResourceLoggerService>();
+
+        // A container's log is keyed by its resolved instance name (rabbitmq-<suffix>), not by the model name.
+        var broker = _app.Services.GetRequiredService<DistributedApplicationModel>().Resources.Single(r => r.Name == "rabbitmq");
+        var total = 0;
+        var refusals = new List<string>();
+
+        using var window = new CancellationTokenSource(TimeSpan.FromSeconds(4));
+        try
+        {
+            await foreach (var batch in logs.WatchAsync(broker).WithCancellation(window.Token))
+            {
+                foreach (var line in batch)
+                {
+                    total++;
+                    if (line.Content.Contains("access_refused", StringComparison.OrdinalIgnoreCase))
+                    {
+                        refusals.Add(line.Content);
+                    }
+                }
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // The window closed: whatever the stream replayed is the log so far.
+        }
+
+        Assert.True(total > 0, "The broker's console log could not be read (the log stream returned no lines), so 'no access_refused' cannot be checked.");
+        return refusals;
     }
 
     public HttpClient CreateOrderServiceClient() => _app.CreateHttpClient("order-service");
@@ -231,6 +375,14 @@ public sealed class WorkflowOrchestratorFixture : IAsyncLifetime
                     "The test broker has no bus definitions: without them it would have no participant users.");
             }
 
+            // Feature 032: a periodic check every second, and the smallest execution limit, so that the
+            // lifecycle tests see an expiry and an unconfirmed execution within seconds. The names are
+            // the configuration keys with "__" for ":" (T001, fact 2: the testing builder accepts them
+            // on the very resource the AppHost declared).
+            appHost.CreateResourceBuilder<ProjectResource>("workflow-orchestrator")
+                .WithEnvironment("OrderAction__SweepIntervalSeconds", SweepIntervalSeconds.ToString(System.Globalization.CultureInfo.InvariantCulture))
+                .WithEnvironment("OrderAction__ExecutionTimeoutSeconds", ExecutionTimeoutSeconds.ToString(System.Globalization.CultureInfo.InvariantCulture));
+
             _app = await appHost.BuildAsync();
             await _app.StartAsync();
 
@@ -254,6 +406,7 @@ public sealed class WorkflowOrchestratorFixture : IAsyncLifetime
                 x.AddRequestClient<RequestOrderCancellation>(ActionRequestTimeout);
                 x.AddRequestClient<ApproveOrderAction>(ApproveTimeout);
                 x.AddRequestClient<RejectOrderAction>(RejectTimeout);
+                x.AddRequestClient<ListPendingOrderActions>(ListTimeout);
 
                 x.UsingRabbitMq((context, cfg) =>
                 {
@@ -285,6 +438,11 @@ public sealed class WorkflowOrchestratorFixture : IAsyncLifetime
 
     public async Task DisposeAsync()
     {
+        if (_tap is not null)
+        {
+            await _tap.DisposeAsync();
+        }
+
         if (_busHost is not null)
         {
             await _busHost.StopAsync();

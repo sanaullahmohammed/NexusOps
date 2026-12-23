@@ -1,17 +1,11 @@
-using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Net.Http.Json;
 using System.Text;
-using Aspire.Hosting;
-using Aspire.Hosting.ApplicationModel;
 using MassTransit;
-using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Hosting;
 using NexusOps.Contracts.Bus;
 using NexusOps.Contracts.Dtos;
 using NexusOps.Contracts.Identity;
 using NexusOps.Contracts.Messages;
-using NexusOps.Messaging;
 using RabbitMQ.Client;
 using RabbitMQ.Client.Exceptions;
 using Xunit.Abstractions;
@@ -31,8 +25,6 @@ public sealed class MutationLegIntegrityTests(WorkflowOrchestratorFixture fixtur
     private static readonly CallerIdentity Alice = new("dotnet-user-jwts", "alice", "alice");
     private static readonly CallerIdentity Bob = new("dotnet-user-jwts", "bob", "bob");
 
-    private static readonly TimeSpan CompletionWait = TimeSpan.FromSeconds(30);
-
     // ---- helpers ---------------------------------------------------------------------------
 
     private async Task<OrderSummary> GetOrderAsync(string orderId)
@@ -48,114 +40,6 @@ public sealed class MutationLegIntegrityTests(WorkflowOrchestratorFixture fixtur
             new RequestOrderRefund(orderId, amount, "integration test: feature 030", Alice))).Message;
         Assert.Equal(OrderActionStatus.AwaitingApproval, request.Status);
         return request.ApprovalReference;
-    }
-
-    /// <summary>
-    /// A second bus under <c>workflow-orchestrator</c>'s own identity, in its own service provider
-    /// (the fixture's bus is the agent host's, which may publish neither <c>BeginOrderActionExecution</c>
-    /// nor <c>CompensateOrderMutation</c>). It can publish and request as the orchestrator does, and it
-    /// taps <see cref="OrderActionExecutionCompleted"/> through a queue named <c>workflow-orchestrator_bus_it030-…</c>:
-    /// the orchestrator may read that message's exchange and owns every <c>_bus_</c> name.
-    /// </summary>
-    private sealed class OrchestratorTestBus : IAsyncDisposable
-    {
-        private readonly IHost _host;
-        private readonly ConcurrentQueue<OrderActionExecutionCompleted> _completions = new();
-
-        private OrchestratorTestBus(IHost host) => _host = host;
-
-        public static async Task<OrchestratorTestBus> StartAsync(string connectionString)
-        {
-            var tapQueue = $"{BusParticipant.WorkflowOrchestrator}_bus_it030-{Guid.NewGuid():N}";
-
-            var builder = Host.CreateApplicationBuilder();
-
-            // Without this, StartAsync returns before the bus is connected, and a request sent at once
-            // can race its own reply endpoint (and the tap) coming up.
-            builder.Services.Configure<MassTransitHostOptions>(options =>
-            {
-                options.WaitUntilStarted = true;
-                options.StartTimeout = TimeSpan.FromSeconds(30);
-            });
-
-            OrchestratorTestBus? bus = null;
-            builder.Services.AddMassTransit(x =>
-            {
-                x.AddRequestClient<CompensateOrderMutation>(RequestTimeout.After(s: 30));
-                x.UsingRabbitMq((context, cfg) =>
-                {
-                    cfg.UseNexusOpsHost(BusParticipant.WorkflowOrchestrator, connectionString);
-                    cfg.ReceiveEndpoint(tapQueue, e =>
-                    {
-                        e.Durable = false;
-                        e.AutoDelete = true;
-                        NexusOpsBusExtensions.DisableFaultPublishing(e);
-                        e.Handler<OrderActionExecutionCompleted>(handlerContext =>
-                        {
-                            bus!._completions.Enqueue(handlerContext.Message);
-                            return Task.CompletedTask;
-                        });
-                    });
-                });
-            });
-
-            var host = builder.Build();
-            bus = new OrchestratorTestBus(host);
-            try
-            {
-                await host.StartAsync();
-            }
-            catch
-            {
-                host.Dispose();
-                throw;
-            }
-
-            return bus;
-        }
-
-        public Task Publish<T>(T message) where T : class =>
-            _host.Services.GetRequiredService<IBus>().Publish(message);
-
-        public IRequestClient<CompensateOrderMutation> CompensateClient =>
-            _host.Services.GetRequiredService<IRequestClient<CompensateOrderMutation>>();
-
-        public IReadOnlyList<OrderActionExecutionCompleted> CompletionsFor(Guid reference) =>
-            [.. _completions.Where(c => c.CorrelationId == reference)];
-
-        /// <summary>Waits until the tap has seen <paramref name="count"/> completions for the reference, and returns them.</summary>
-        public async Task<IReadOnlyList<OrderActionExecutionCompleted>> WaitForCompletionsAsync(Guid reference, int count)
-        {
-            var clock = Stopwatch.StartNew();
-            while (clock.Elapsed < CompletionWait)
-            {
-                var seen = CompletionsFor(reference);
-                if (seen.Count >= count)
-                {
-                    return seen;
-                }
-
-                await Task.Delay(100);
-            }
-
-            var final = CompletionsFor(reference);
-            Assert.Fail($"The tap saw {final.Count} completion(s) for the reference after {CompletionWait.TotalSeconds:0} s; expected {count}.");
-            return final;
-        }
-
-        public async ValueTask DisposeAsync()
-        {
-            // Bounded: a bus that cannot stop must not hold the whole run.
-            using var stopBound = new CancellationTokenSource(TimeSpan.FromSeconds(15));
-            try
-            {
-                await _host.StopAsync(stopBound.Token);
-            }
-            finally
-            {
-                _host.Dispose();
-            }
-        }
     }
 
     private async Task<OrchestratorTestBus> StartOrchestratorBusAsync() =>
@@ -204,45 +88,6 @@ public sealed class MutationLegIntegrityTests(WorkflowOrchestratorFixture fixtur
 
         Assert.Fail($"'{queue}' held {depth} message(s) after {clock.Elapsed.TotalSeconds:0} s; expected at least {atLeast}.");
         return depth;
-    }
-
-    /// <summary>
-    /// The lines of the broker's console log that mention <c>access_refused</c>, read through the
-    /// AppHost's own log stream for the <c>rabbitmq</c> resource. The stream replays the log from the
-    /// start and then waits, so the read ends when it has gone quiet. It fails the test, rather than
-    /// reporting zero, if the log cannot be read at all.
-    /// </summary>
-    private async Task<IReadOnlyList<string>> ReadBrokerRefusalsAsync()
-    {
-        var logs = fixture.App.Services.GetRequiredService<ResourceLoggerService>();
-
-        // A container's log is keyed by its resolved instance name (rabbitmq-<suffix>), not by the model name.
-        var broker = fixture.App.Services.GetRequiredService<DistributedApplicationModel>().Resources.Single(r => r.Name == "rabbitmq");
-        var total = 0;
-        var refusals = new List<string>();
-
-        using var window = new CancellationTokenSource(TimeSpan.FromSeconds(4));
-        try
-        {
-            await foreach (var batch in logs.WatchAsync(broker).WithCancellation(window.Token))
-            {
-                foreach (var line in batch)
-                {
-                    total++;
-                    if (line.Content.Contains("access_refused", StringComparison.OrdinalIgnoreCase))
-                    {
-                        refusals.Add(line.Content);
-                    }
-                }
-            }
-        }
-        catch (OperationCanceledException)
-        {
-            // The window closed: whatever the stream replayed is the log so far.
-        }
-
-        Assert.True(total > 0, "The broker's console log could not be read (the log stream returned no lines), so 'no access_refused' cannot be checked.");
-        return refusals;
     }
 
     // ---- case 1: a repeated execution (T044, FR-005, FR-019, SC-001) ---------------------------------
@@ -327,7 +172,7 @@ public sealed class MutationLegIntegrityTests(WorkflowOrchestratorFixture fixtur
         const decimal amount = 20.00m;
         const string errorQueue = "OrderActionExecution_error";
 
-        var refusalsBefore = (await ReadBrokerRefusalsAsync()).Count;
+        var refusalsBefore = (await fixture.ReadBrokerRefusalsAsync()).Count;
         output.WriteLine($"access_refused lines in the broker log before the case: {refusalsBefore}");
         var setAsideBefore = await QueueDepthAsync(BusParticipant.WorkflowOrchestrator, errorQueue);
 
@@ -373,7 +218,7 @@ public sealed class MutationLegIntegrityTests(WorkflowOrchestratorFixture fixtur
         await WaitForQueueDepthAsync(BusParticipant.WorkflowOrchestrator, errorQueue, setAsideBefore + 1);
 
         // And the broker refused nothing since the case began (the read grant and PublishFaults = false, D8).
-        var refusals = await ReadBrokerRefusalsAsync();
+        var refusals = await fixture.ReadBrokerRefusalsAsync();
         output.WriteLine($"access_refused lines in the broker log after the case: {refusals.Count}");
         Assert.True(
             refusals.Count == refusalsBefore,

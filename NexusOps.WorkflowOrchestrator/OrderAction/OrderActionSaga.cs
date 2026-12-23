@@ -1,3 +1,4 @@
+using System.Globalization;
 using MassTransit;
 using Microsoft.Extensions.Options;
 using NexusOps.Contracts.Dtos;
@@ -12,8 +13,18 @@ namespace NexusOps.WorkflowOrchestrator.OrderAction;
 /// state and finalization only — validation and execution are done by
 /// <see cref="OrderActionValidationConsumer"/> and <see cref="OrderActionExecutionConsumer"/>
 /// respectively, mirroring feature 005's saga/consumer split. Nothing is ever mutated except via
-/// the <c>AwaitingApproval</c> → (<c>Approve</c>) → <c>Executing</c> path; a <c>Reject</c> or a
-/// not-found validation are both dead ends that never publish <see cref="BeginOrderActionExecution"/>.
+/// the <c>AwaitingApproval</c> → (<c>Approve</c>) → <c>Executing</c> path; a <c>Reject</c>, a
+/// not-found validation and an expiry (feature 032: nobody decided within the approval window) are
+/// all dead ends that never publish <see cref="BeginOrderActionExecution"/>.
+/// <para>
+/// Feature 032 gives every open state a deadline (<see cref="OrderActionDeadlines"/>, the only place
+/// that computes one). <see cref="Overdue"/>, sent by the periodic check, and a decision that arrives
+/// after the approval deadline both go through this saga, which compares the action's own deadline
+/// with its own clock: a validation that never reports back ends as <c>Failed</c>, an undecided action
+/// ends as <c>Expired</c>, and an execution that never reports back ends as
+/// <c>RequiresReconciliation</c>. A real execution result that still arrives corrects that last record
+/// once.
+/// </para>
 /// Every reply goes through <see cref="BoundedReply"/> (feature 028, research D8), so a reply
 /// address the orchestrator may not use is dropped after <c>BusReplies:SendTimeoutSeconds</c>
 /// instead of pinning the endpoint, and the transition and outbox publishes still commit.
@@ -27,6 +38,9 @@ public sealed class OrderActionSaga : MassTransitStateMachine<OrderActionSagaSta
     public State Rejected { get; private set; } = null!;
     public State Failed { get; private set; } = null!;
 
+    /// <summary>Nobody decided within the approval window (feature 032). Nothing was executed.</summary>
+    public State Expired { get; private set; } = null!;
+
     public Event<RequestOrderRefund> RefundRequested { get; private set; } = null!;
     public Event<RequestOrderCancellation> CancellationRequested { get; private set; } = null!;
     public Event<ActionValidationCompleted> ValidationCompleted { get; private set; } = null!;
@@ -34,15 +48,30 @@ public sealed class OrderActionSaga : MassTransitStateMachine<OrderActionSagaSta
     public Event<RejectOrderAction> Reject { get; private set; } = null!;
     public Event<OrderActionExecutionCompleted> ExecutionCompleted { get; private set; } = null!;
 
+    /// <summary>
+    /// The periodic check's nudge (feature 032): look at your own deadline. It carries none, and the saga acts
+    /// only if the deadline of its current state has passed.
+    /// </summary>
+    public Event<OrderActionOverdue> Overdue { get; private set; } = null!;
+
     private readonly TimeSpan _replyTimeout;
     private readonly ILogger<OrderActionSaga> _logger;
     private readonly OrderActionMetrics _metrics;
+    private readonly OrderActionDeadlines _deadlines;
+    private readonly TimeProvider _clock;
 
-    public OrderActionSaga(IOptions<BusRepliesOptions> replies, ILogger<OrderActionSaga> logger, OrderActionMetrics metrics)
+    public OrderActionSaga(
+        IOptions<BusRepliesOptions> replies,
+        ILogger<OrderActionSaga> logger,
+        OrderActionMetrics metrics,
+        OrderActionDeadlines deadlines,
+        TimeProvider clock)
     {
         _replyTimeout = TimeSpan.FromSeconds(replies.Value.SendTimeoutSeconds);
         _logger = logger;
         _metrics = metrics;
+        _deadlines = deadlines;
+        _clock = clock;
 
         InstanceState(x => x.CurrentState);
 
@@ -58,6 +87,12 @@ public sealed class OrderActionSaga : MassTransitStateMachine<OrderActionSagaSta
         });
 
         Event(() => ExecutionCompleted, x =>
+        {
+            x.CorrelateById(context => context.Message.CorrelationId);
+            x.OnMissingInstance(m => m.Discard());
+        });
+
+        Event(() => Overdue, x =>
         {
             x.CorrelateById(context => context.Message.CorrelationId);
             x.OnMissingInstance(m => m.Discard());
@@ -87,7 +122,7 @@ public sealed class OrderActionSaga : MassTransitStateMachine<OrderActionSagaSta
                     RecordRequester(context.Saga, context.Message.RequestedBy);
                     context.Saga.RequestResponseAddress = context.ResponseAddress;
                     context.Saga.RequestRequestId = context.RequestId;
-                    context.Saga.RequestedAt = DateTimeOffset.UtcNow;
+                    context.Saga.RequestedAt = _clock.GetUtcNow();
                 })
                 .Publish(context => new BeginActionValidation(context.Saga.CorrelationId, context.Saga.OrderId))
                 .TransitionTo(Validating),
@@ -100,29 +135,61 @@ public sealed class OrderActionSaga : MassTransitStateMachine<OrderActionSagaSta
                     RecordRequester(context.Saga, context.Message.RequestedBy);
                     context.Saga.RequestResponseAddress = context.ResponseAddress;
                     context.Saga.RequestRequestId = context.RequestId;
-                    context.Saga.RequestedAt = DateTimeOffset.UtcNow;
+                    context.Saga.RequestedAt = _clock.GetUtcNow();
                 })
                 .Publish(context => new BeginActionValidation(context.Saga.CorrelationId, context.Saga.OrderId))
                 .TransitionTo(Validating));
 
         During(Validating,
             When(ValidationCompleted)
-                .ThenAsync(HandleValidationCompletedAsync));
+                .ThenAsync(HandleValidationCompletedAsync),
+            // The validation never reported back (feature 032, D7). The requester's own wait ended long
+            // before, so there is nobody to answer, and nothing was ever pending a decision.
+            When(Overdue)
+                .ThenAsync(HandleValidationOverdueAsync));
 
         During(AwaitingApproval,
             When(Approve)
                 .ThenAsync(HandleApproveAsync),
             When(Reject)
-                .ThenAsync(HandleRejectAsync));
+                .ThenAsync(HandleRejectAsync),
+            When(Overdue)
+                .ThenAsync(HandleApprovalOverdueAsync));
 
         During(Executing,
             When(ExecutionCompleted)
-                .ThenAsync(HandleExecutionCompletedAsync));
+                .ThenAsync(HandleExecutionCompletedAsync),
+            When(Overdue)
+                .ThenAsync(HandleExecutionOverdueAsync));
+
+        // The other states have no deadline: an overdue message for an ended action changes nothing and
+        // does not fault, and none of them is left to a catch-all (feature 032, the state table).
+        During(Completed, Rejected, Expired, Failed,
+            Ignore(Overdue));
+
+        // A validation result that arrives once validation is over changes nothing (feature 032, D7).
+        // Validating takes it as usual; every other state logs it with the state's name.
+        During(new[] { AwaitingApproval, Executing, Completed, Rejected, Expired, Failed },
+            When(ValidationCompleted).Then(LogIgnoredValidation));
 
         // A completion that arrives once the action has an outcome changes nothing: the recorded
-        // outcome stands, and the log says whether the late one agreed (feature 030 FR-013, D7).
-        During(Completed, Failed,
+        // outcome stands, and the log says whether the late one agreed (feature 030 FR-013, D7). An
+        // expired action never executed, so a completion for it has no outcome to agree with, and is
+        // logged at Warning.
+        During(Completed, Expired,
             When(ExecutionCompleted).Then(LogIgnoredCompletion));
+
+        // Failed takes a late real result once, if the record is the one a limit wrote (D6). The marker
+        // is the reason itself: after the correction the reason is another one, or null, so a second
+        // result is ignored with no further state.
+        During(Failed,
+            When(ExecutionCompleted).ThenAsync(HandleCompletionForFailedAsync));
+
+        // An expired action answers every later decision as the first one that met the deadline did,
+        // from the deadline it stored (feature 032, FR-005).
+        During(Expired,
+            When(Approve).ThenAsync(context => ReplyAsync(context, ExpiredResult(context.Saga), context.Message.ApprovalReference)),
+            When(Reject).ThenAsync(context => ReplyAsync(context, ExpiredResult(context.Saga), context.Message.ApprovalReference)));
 
         // Once approved (Executing) or resolved (Completed/Rejected), a second Approve/Reject is
         // unconditionally "already decided" -- the decision, whatever it was, cannot be revisited
@@ -186,6 +253,9 @@ public sealed class OrderActionSaga : MassTransitStateMachine<OrderActionSagaSta
 
         if (found)
         {
+            // The window starts when the action starts waiting, which is now (feature 032, D4). The
+            // stored deadline never moves, whatever the setting becomes.
+            saga.ApprovalExpiresAt = _clock.GetUtcNow() + _deadlines.ApprovalWindow;
             await context.TransitionToState(AwaitingApproval);
         }
         else
@@ -206,9 +276,11 @@ public sealed class OrderActionSaga : MassTransitStateMachine<OrderActionSagaSta
     }
 
     /// <summary>
-    /// The decision table for <c>Approve</c> in <c>AwaitingApproval</c> (feature 025, research D10),
-    /// checked top to bottom. The two refusals respond and change nothing, so the action stays
-    /// pending and a refusal can never count as the decision.
+    /// The decision table for <c>Approve</c> in <c>AwaitingApproval</c>, checked top to bottom
+    /// (contracts/deadlines-and-outcomes.md, "The approval gate"): no decider faults; a passed deadline
+    /// expires the action (feature 032), also for the requester and for an action with no requester;
+    /// then feature 025's two refusals, which respond and change nothing, so the action stays pending
+    /// and a refusal can never count as the decision.
     /// </summary>
     private async Task HandleApproveAsync(BehaviorContext<OrderActionSagaState, ApproveOrderAction> context)
     {
@@ -217,24 +289,29 @@ public sealed class OrderActionSaga : MassTransitStateMachine<OrderActionSagaSta
             ?? throw new InvalidOperationException(
                 $"ApproveOrderAction for {context.Message.ApprovalReference} carries no DecidedBy, so no decider can be recorded.");
 
-        if (saga.RequestedByIssuer is null || saga.RequestedBySubject is null)
+        // The clock is read once for the whole message, so that the check and the record agree.
+        var now = _clock.GetUtcNow();
+        if (_deadlines.IsOverdue(saga, now))
         {
-            await ReplyAsync(context, new OrderActionDecisionResult(
-                saga.CorrelationId, OrderActionDecisionOutcome.RequesterUnknown, null,
-                "This action was requested before requesters were recorded. Reject it, and request it again."), saga.CorrelationId);
+            await ExpireAsync(context, now, "gate", answer: true);
             return;
         }
 
-        var requester = new CallerIdentity(saga.RequestedByIssuer, saga.RequestedBySubject, saga.RequestedByName);
-        if (decidedBy.IsSameCaller(requester))
+        switch (OrderActionApprovalRule.WhyNot(saga, decidedBy))
         {
-            await ReplyAsync(context, new OrderActionDecisionResult(
-                saga.CorrelationId, OrderActionDecisionOutcome.SelfApprovalRefused, null,
-                "An approver may not approve their own request; another approver must decide it. The action is still pending."), saga.CorrelationId);
-            return;
+            case CannotApproveReasons.RequesterUnknown:
+                await ReplyAsync(context, new OrderActionDecisionResult(
+                    saga.CorrelationId, OrderActionDecisionOutcome.RequesterUnknown, null,
+                    "This action was requested before requesters were recorded. Reject it, and request it again."), saga.CorrelationId);
+                return;
+            case CannotApproveReasons.OwnRequest:
+                await ReplyAsync(context, new OrderActionDecisionResult(
+                    saga.CorrelationId, OrderActionDecisionOutcome.SelfApprovalRefused, null,
+                    "An approver may not approve their own request; another approver must decide it. The action is still pending."), saga.CorrelationId);
+                return;
         }
 
-        saga.DecidedAt = DateTimeOffset.UtcNow;
+        saga.DecidedAt = now;
         RecordDecider(saga, decidedBy);
         saga.ApprovalResponseAddress = context.ResponseAddress;
         saga.ApprovalRequestId = context.RequestId;
@@ -258,18 +335,33 @@ public sealed class OrderActionSaga : MassTransitStateMachine<OrderActionSagaSta
             ?? throw new InvalidOperationException(
                 $"RejectOrderAction for {context.Message.ApprovalReference} carries no DecidedBy, so no decider can be recorded.");
 
-        saga.DecidedAt = DateTimeOffset.UtcNow;
-        RecordDecider(saga, decidedBy);
-        saga.CompletedAt = DateTimeOffset.UtcNow;
+        var now = _clock.GetUtcNow();
+        if (_deadlines.IsOverdue(saga, now))
+        {
+            // A reason sent with it is dropped: the action was never rejected (FR-024).
+            await ExpireAsync(context, now, "gate", answer: true);
+            return;
+        }
 
-        var actionLabel = saga.ActionType == OrderActionType.Refund ? "refund" : "cancellation";
+        saga.DecidedAt = now;
+        RecordDecider(saga, decidedBy);
+        saga.CompletedAt = now;
+
+        // The reason is the approver's own words, kept as they came (FR-021). It is stored and added to
+        // the notification only; the answer to the approver, who wrote it, keeps today's text, and no
+        // log line carries it (FR-029).
+        var reason = context.Message.Reason;
+        saga.RejectionReason = string.IsNullOrWhiteSpace(reason) ? null : reason;
+
+        var actionLabel = ActionLabel(saga);
         var message = $"The {actionLabel} for order {saga.OrderId} was rejected.";
+        var notification = saga.RejectionReason is null ? message : $"{message} Reason: {saga.RejectionReason}";
 
         await ReplyAsync(context, new OrderActionDecisionResult(
             saga.CorrelationId, OrderActionDecisionOutcome.Rejected, null, message), saga.CorrelationId);
 
         await context.Publish(new NotificationRequested(
-            saga.CorrelationId, saga.OrderId, saga.ActionType.ToString(), "Rejected", message));
+            saga.CorrelationId, saga.OrderId, saga.ActionType.ToString(), "Rejected", notification));
 
         await context.TransitionToState(Rejected);
     }
@@ -281,16 +373,14 @@ public sealed class OrderActionSaga : MassTransitStateMachine<OrderActionSagaSta
         saga.ExecutionDetail = context.Message.Detail;
         saga.ReconciliationReason = context.Message.ReconciliationReason;
         saga.PriorStatus = context.Message.PriorStatus;
-        saga.CompletedAt = DateTimeOffset.UtcNow;
+        saga.CompletedAt = _clock.GetUtcNow();
 
         // The operator signal (FR-011): one error log and one count, before the reply, so that an
         // approval whose reply is dropped is still signalled. A saga retry after a concurrency
         // conflict can repeat both.
         if (context.Message.Outcome == OrderActionExecutionOutcome.RequiresReconciliation)
         {
-            var reason = context.Message.ReconciliationReason ?? "unknown";
-            OrderActionSagaLog.ReconciliationRequired(_logger, saga.CorrelationId, saga.OrderId, saga.ActionType.ToString(), reason);
-            _metrics.ReconciliationRequired(saga.ActionType, reason);
+            SignalReconciliation(saga, context.Message.ReconciliationReason ?? "unknown");
         }
 
         if (saga.ApprovalResponseAddress is not null)
@@ -305,9 +395,149 @@ public sealed class OrderActionSaga : MassTransitStateMachine<OrderActionSagaSta
         await context.Publish(new NotificationRequested(
             saga.CorrelationId, saga.OrderId, saga.ActionType.ToString(), saga.ExecutionOutcome.ToString()!, context.Message.Detail));
 
+        // A correction in Failed that stays Failed needs no transition: only Executed moves the action.
         var nextState = saga.ExecutionOutcome == OrderActionExecutionOutcome.Executed ? Completed : Failed;
-        await context.TransitionToState(nextState);
+        if (context.Saga.CurrentState != nextState.Name)
+        {
+            await context.TransitionToState(nextState);
+        }
     }
+
+    /// <summary>
+    /// The one error log and one count for an outcome the workflow could not confirm. Shared by a real
+    /// result and by the execution limit, which has no event of its own (feature 032, D5).
+    /// </summary>
+    private void SignalReconciliation(OrderActionSagaState saga, string reason)
+    {
+        OrderActionSagaLog.ReconciliationRequired(_logger, saga.CorrelationId, saga.OrderId, saga.ActionType.ToString(), reason);
+        _metrics.ReconciliationRequired(saga.ActionType, reason);
+    }
+
+    /// <summary>
+    /// An execution result for an action that is already in <c>Failed</c> (feature 032, D6). If the record
+    /// is the execution limit's guess (<c>execution_unconfirmed</c>), the first real result replaces it,
+    /// with a warning that names both outcomes and one more notification. Every other record stands.
+    /// </summary>
+    private async Task HandleCompletionForFailedAsync(BehaviorContext<OrderActionSagaState, OrderActionExecutionCompleted> context)
+    {
+        var saga = context.Saga;
+        if (saga.ReconciliationReason != ReconciliationReasons.ExecutionUnconfirmed)
+        {
+            LogIgnoredCompletion(context);
+            return;
+        }
+
+        OrderActionSagaLog.OutcomeCorrected(
+            _logger, saga.CorrelationId, saga.ExecutionOutcome?.ToString() ?? "none", context.Message.Outcome.ToString());
+        await HandleExecutionCompletedAsync(context);
+    }
+
+    /// <summary>
+    /// The execution limit (feature 032, D5): an approved action that has not reported back by its
+    /// deadline ends as <c>RequiresReconciliation</c>, because none, some or all of the change may have
+    /// been made. Nobody is answered, since the approver's wait ended at 25 s, and nothing is executed.
+    /// </summary>
+    private async Task HandleExecutionOverdueAsync(BehaviorContext<OrderActionSagaState, OrderActionOverdue> context)
+    {
+        var saga = context.Saga;
+        var now = _clock.GetUtcNow();
+        if (!_deadlines.IsOverdue(saga, now))
+        {
+            return;
+        }
+
+        var seconds = (int)_deadlines.ExecutionTimeout.TotalSeconds;
+        var description = saga.ActionType == OrderActionType.Refund
+            ? $"Refund for order {saga.OrderId}: the execution did not report back within its limit ({seconds} s), so none, some or all of the change may have been made. Check the order before acting."
+            : $"Cancellation for order {saga.OrderId}: the execution did not report back within its limit ({seconds} s), so none, some or all of the change may have been made. Check the order and the stock before acting.";
+
+        saga.ExecutionOutcome = OrderActionExecutionOutcome.RequiresReconciliation;
+        saga.ExecutionDetail = description;
+        saga.ReconciliationReason = ReconciliationReasons.ExecutionUnconfirmed;
+        saga.CompletedAt = now;
+        saga.ApprovalResponseAddress = null;
+
+        SignalReconciliation(saga, ReconciliationReasons.ExecutionUnconfirmed);
+
+        await context.Publish(new NotificationRequested(
+            saga.CorrelationId, saga.OrderId, saga.ActionType.ToString(),
+            nameof(OrderActionExecutionOutcome.RequiresReconciliation), description));
+
+        await context.TransitionToState(Failed);
+    }
+
+    /// <summary>The validation limit (feature 032, D7): no notification, no answer, no signal.</summary>
+    private async Task HandleValidationOverdueAsync(BehaviorContext<OrderActionSagaState, OrderActionOverdue> context)
+    {
+        var saga = context.Saga;
+        var now = _clock.GetUtcNow();
+        if (!_deadlines.IsOverdue(saga, now))
+        {
+            return;
+        }
+
+        saga.CompletedAt = now;
+        saga.RequestResponseAddress = null;
+        OrderActionSagaLog.ValidationExpired(_logger, saga.CorrelationId, saga.ActionType.ToString());
+        await context.TransitionToState(Failed);
+    }
+
+    /// <summary>The periodic check found the action waiting past its approval deadline.</summary>
+    private async Task HandleApprovalOverdueAsync(BehaviorContext<OrderActionSagaState, OrderActionOverdue> context)
+    {
+        var now = _clock.GetUtcNow();
+        if (!_deadlines.IsOverdue(context.Saga, now))
+        {
+            return;
+        }
+
+        await ExpireAsync(context, now, "sweep", answer: false);
+    }
+
+    /// <summary>
+    /// The only place that expires an action (feature 032, D3). The deadline is stored before the state
+    /// changes, because the policy reads the current state; an action from before the upgrade has none
+    /// stored and gets it now. Then, in this order: the record, the log and the count, the answer if a
+    /// decision is waiting for one, the notification, and the new state.
+    /// </summary>
+    private async Task ExpireAsync<TMessage>(BehaviorContext<OrderActionSagaState, TMessage> context, DateTimeOffset now, string by, bool answer)
+        where TMessage : class
+    {
+        var saga = context.Saga;
+        saga.ApprovalExpiresAt = _deadlines.DeadlineOf(saga)
+            ?? throw new InvalidOperationException($"Action {saga.CorrelationId} is expiring in a state with no deadline.");
+        saga.CompletedAt = now;
+
+        OrderActionSagaLog.Expired(_logger, saga.CorrelationId, saga.ActionType.ToString(), by);
+        _metrics.Expired(saga.ActionType);
+
+        if (answer)
+        {
+            await ReplyAsync(context, ExpiredResult(saga), AlreadyDecidedReference(context));
+        }
+
+        await context.Publish(new NotificationRequested(
+            saga.CorrelationId, saga.OrderId, saga.ActionType.ToString(), nameof(OrderActionSaga.Expired),
+            $"The {ActionLabel(saga)} for order {saga.OrderId} expired without a decision. Nothing was executed."));
+
+        await context.TransitionToState(Expired);
+    }
+
+    /// <summary>The answer to a decision on an expired action, now and later, from the stored deadline (FR-005).</summary>
+    private static OrderActionDecisionResult ExpiredResult(OrderActionSagaState saga)
+    {
+        var closed = (saga.ApprovalExpiresAt ?? saga.CompletedAt ?? saga.RequestedAt).UtcDateTime;
+        return new OrderActionDecisionResult(
+            saga.CorrelationId, OrderActionDecisionOutcome.Expired, null,
+            $"The approval window for this action closed at {closed.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture)} UTC without a decision. Nothing was executed. Request the action again.");
+    }
+
+    private static string ActionLabel(OrderActionSagaState saga) =>
+        saga.ActionType == OrderActionType.Refund ? "refund" : "cancellation";
+
+    /// <summary>A validation result for an action that is no longer validating (feature 032, D7).</summary>
+    private void LogIgnoredValidation(BehaviorContext<OrderActionSagaState, ActionValidationCompleted> context) =>
+        OrderActionSagaLog.ValidationIgnored(_logger, context.Saga.CorrelationId, context.Saga.CurrentState);
 
     private void LogIgnoredCompletion(BehaviorContext<OrderActionSagaState, OrderActionExecutionCompleted> context)
     {

@@ -34,6 +34,7 @@ public sealed class OrderActionSagaTests : IAsyncDisposable
             .AddLogging(b => b.AddProvider(_logs))
             .AddBusReplies(new ConfigurationBuilder().Build())
             .AddOrderActionMetrics()
+            .AddOrderActionLifecycle(new ConfigurationBuilder().Build())
             .AddMassTransitTestHarness(x =>
             {
                 x.AddSagaStateMachine<OA.OrderActionSaga, OA.OrderActionSagaState>()

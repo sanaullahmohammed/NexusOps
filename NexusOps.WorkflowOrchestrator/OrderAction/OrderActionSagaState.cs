@@ -65,6 +65,20 @@ public sealed class OrderActionSagaState : SagaStateMachineInstance
     public string? DecidedBySubject { get; set; }
     public string? DecidedByName { get; set; }
 
+    /// <summary>
+    /// The deadline for a decision (feature 032): the moment the action started waiting plus the
+    /// approval window. Written when the action enters <c>AwaitingApproval</c>, and never moved. Null
+    /// for an action that started waiting before the upgrade, which follows the current window until it
+    /// expires and has it stored then.
+    /// </summary>
+    public DateTimeOffset? ApprovalExpiresAt { get; set; }
+
+    /// <summary>
+    /// The approver's reason, word for word. Written only by the rejection that takes effect, and only
+    /// when it carries a reason that is not blank; null otherwise (feature 032).
+    /// </summary>
+    public string? RejectionReason { get; set; }
+
     public DateTimeOffset RequestedAt { get; set; }
     public DateTimeOffset? DecidedAt { get; set; }
     public DateTimeOffset? CompletedAt { get; set; }

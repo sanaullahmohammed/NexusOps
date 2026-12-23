@@ -203,6 +203,9 @@ namespace NexusOps.WorkflowOrchestrator.OrderAction.Migrations
                     b.Property<decimal?>("Amount")
                         .HasColumnType("numeric");
 
+                    b.Property<DateTimeOffset?>("ApprovalExpiresAt")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<Guid?>("ApprovalRequestId")
                         .HasColumnType("uuid");
 
@@ -247,6 +250,9 @@ namespace NexusOps.WorkflowOrchestrator.OrderAction.Migrations
                     b.Property<string>("ReconciliationReason")
                         .HasColumnType("text");
 
+                    b.Property<string>("RejectionReason")
+                        .HasColumnType("text");
+
                     b.Property<Guid?>("RequestRequestId")
                         .HasColumnType("uuid");
 
@@ -272,6 +278,8 @@ namespace NexusOps.WorkflowOrchestrator.OrderAction.Migrations
                         .HasColumnName("xmin");
 
                     b.HasKey("CorrelationId");
+
+                    b.HasIndex("CurrentState", "RequestedAt");
 
                     b.ToTable("OrderActionSagaState", (string)null);
                 });

@@ -16,12 +16,20 @@ namespace NexusOps.WorkflowOrchestrator.OrderAction;
 /// </summary>
 public static class ServiceCollectionExtensions
 {
-    public static IBusRegistrationConfigurator AddOrderActionSaga(this IBusRegistrationConfigurator configurator)
+    public static IBusRegistrationConfigurator AddOrderActionSaga(this IBusRegistrationConfigurator configurator, IConfiguration configuration)
     {
         // The saga counts an action it cannot confirm (feature 030). Registered here and not in
         // Program.cs, so the one registration call still brings everything this saga needs; the
         // configurator is an IServiceCollection.
-        ((IServiceCollection)configurator).AddOrderActionMetrics();
+        var services = (IServiceCollection)configurator;
+        services.AddOrderActionMetrics();
+
+        // Deadlines (feature 032): the settings and policy, the reader the periodic check and the
+        // list use, the check itself and the list's consumer. The hosted service takes the policy, so
+        // its start time is the moment the host starts.
+        services.AddOrderActionLifecycle(configuration);
+        services.AddScoped<IOrderActionReader, OrderActionReader>();
+        services.AddHostedService<OrderActionDeadlineSweep>();
 
         configurator.AddSagaStateMachine<OrderActionSaga, OrderActionSagaState>()
             .EntityFrameworkRepository(r =>
@@ -44,6 +52,7 @@ public static class ServiceCollectionExtensions
 
         configurator.AddConsumer<OrderActionValidationConsumer>();
         configurator.AddConsumer<OrderActionExecutionConsumer>();
+        configurator.AddConsumer<PendingOrderActionsConsumer>();
 
         // Self-contained: this saga declares its own dependency on the shared RequestOrderFinding
         // contract rather than relying on OrderInvestigation's registration of the same client,

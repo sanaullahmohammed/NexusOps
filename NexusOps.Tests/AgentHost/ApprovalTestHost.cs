@@ -48,7 +48,20 @@ public sealed class ApprovalTestHost : IAsyncDisposable
         set => _recorder.Reject = value;
     }
 
-    /// <summary>Every message the fake consumers received, of both kinds, in arrival order.</summary>
+    /// <summary>
+    /// Answers a <see cref="ListPendingOrderActions"/>. Null, the default, never answers; one that throws
+    /// makes the consumer fault, so the request fails.
+    /// </summary>
+    public Func<ListPendingOrderActions, PendingOrderActionList>? ListResponder
+    {
+        get => _recorder.List;
+        set => _recorder.List = value;
+    }
+
+    /// <summary>The <see cref="ListPendingOrderActions"/> messages received.</summary>
+    public IReadOnlyList<ListPendingOrderActions> Lists => [.. _recorder.Messages.OfType<ListPendingOrderActions>()];
+
+    /// <summary>Every message the fake consumers received, of all kinds, in arrival order.</summary>
     public IReadOnlyList<object> Received => [.. _recorder.Messages];
 
     /// <summary>The <see cref="ApproveOrderAction"/> messages received.</summary>
@@ -71,6 +84,7 @@ public sealed class ApprovalTestHost : IAsyncDisposable
     /// <param name="timeout">How long a request waits for an answer. Default 5 s.</param>
     /// <param name="approve">The initial <see cref="ApproveResponder"/>.</param>
     /// <param name="reject">The initial <see cref="RejectResponder"/>.</param>
+    /// <param name="list">The initial <see cref="ListResponder"/>.</param>
     /// <param name="settings">Extra settings, applied after the TestJwt ones.</param>
     /// <param name="logging">Adds logging providers (a capturing provider, for log assertions).</param>
     /// <param name="services">Registers more services.</param>
@@ -78,6 +92,7 @@ public sealed class ApprovalTestHost : IAsyncDisposable
         TimeSpan? timeout = null,
         Func<ApproveOrderAction, OrderActionDecisionResult>? approve = null,
         Func<RejectOrderAction, OrderActionDecisionResult>? reject = null,
+        Func<ListPendingOrderActions, PendingOrderActionList>? list = null,
         IDictionary<string, string?>? settings = null,
         Action<ILoggingBuilder>? logging = null,
         Action<IServiceCollection>? services = null)
@@ -90,7 +105,7 @@ public sealed class ApprovalTestHost : IAsyncDisposable
         builder.Logging.ClearProviders();
         logging?.Invoke(builder.Logging);
 
-        var recorder = new Recorder { Approve = approve, Reject = reject };
+        var recorder = new Recorder { Approve = approve, Reject = reject, List = list };
         var requestTimeout = RequestTimeout.After(ms: (int)(timeout ?? TimeSpan.FromSeconds(5)).TotalMilliseconds);
 
         builder.Services.AddRouting();
@@ -100,8 +115,10 @@ public sealed class ApprovalTestHost : IAsyncDisposable
         {
             x.AddConsumer<FakeApproveConsumer>();
             x.AddConsumer<FakeRejectConsumer>();
+            x.AddConsumer<FakeListConsumer>();
             x.AddRequestClient<ApproveOrderAction>(requestTimeout);
             x.AddRequestClient<RejectOrderAction>(requestTimeout);
+            x.AddRequestClient<ListPendingOrderActions>(requestTimeout);
             x.UsingInMemory((ctx, cfg) => cfg.ConfigureEndpoints(ctx));
         });
         services?.Invoke(builder.Services);
@@ -137,6 +154,27 @@ public sealed class ApprovalTestHost : IAsyncDisposable
         return Http.SendAsync(request);
     }
 
+    /// <summary>
+    /// Gets <c>/api/approvals{query}</c>, where <paramref name="query"/> is the whole query string,
+    /// with or without its <c>?</c>. A null <paramref name="credential"/> sends <see cref="DefaultCredential"/>.
+    /// </summary>
+    public Task<HttpResponseMessage> GetAsync(string? query = null, TestCredential? credential = null)
+    {
+        var path = "/api/approvals";
+        if (!string.IsNullOrEmpty(query))
+        {
+            path += query.StartsWith('?') ? query : "?" + query;
+        }
+
+        var request = new HttpRequestMessage(HttpMethod.Get, path);
+        if ((credential ?? DefaultCredential).Token is { } token)
+        {
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        }
+
+        return Http.SendAsync(request);
+    }
+
     public async ValueTask DisposeAsync()
     {
         Http.Dispose();
@@ -148,6 +186,7 @@ public sealed class ApprovalTestHost : IAsyncDisposable
         public ConcurrentQueue<object> Messages { get; } = new();
         public Func<ApproveOrderAction, OrderActionDecisionResult>? Approve { get; set; }
         public Func<RejectOrderAction, OrderActionDecisionResult>? Reject { get; set; }
+        public Func<ListPendingOrderActions, PendingOrderActionList>? List { get; set; }
     }
 
     private sealed class FakeApproveConsumer(Recorder recorder) : IConsumer<ApproveOrderAction>
@@ -168,6 +207,18 @@ public sealed class ApprovalTestHost : IAsyncDisposable
         {
             recorder.Messages.Enqueue(context.Message);
             if (recorder.Reject is { } respond)
+            {
+                await context.RespondAsync(respond(context.Message));
+            }
+        }
+    }
+
+    private sealed class FakeListConsumer(Recorder recorder) : IConsumer<ListPendingOrderActions>
+    {
+        public async Task Consume(ConsumeContext<ListPendingOrderActions> context)
+        {
+            recorder.Messages.Enqueue(context.Message);
+            if (recorder.List is { } respond)
             {
                 await context.RespondAsync(respond(context.Message));
             }
