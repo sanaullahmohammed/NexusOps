@@ -13,7 +13,8 @@ feature 025's #164): `6e22ddd` (2026-12-10) - **Sixth pass** ([SEC-8](#sec-8), [
 [REL-11](#rel-11), left out by feature 028's #166): `93c0710` (2026-12-10) - **Seventh pass**
 ([REL-12](#rel-12), from feature 030's #177): `04ddef8` (2026-12-23) - **Acceptance pass** (fifteen
 entries accepted, [QUA-11](#qua-11) added): `b6571b7` (2026-12-23) - **Eighth pass**
-([QUA-12](#qua-12) added; feature 032's #179 closes the last four open entries): `2868046` (2026-12-23)
+([QUA-12](#qua-12) added; feature 032's #179 closes the last four open entries): `2868046` (2026-12-23) - **Ninth pass**
+([REL-13](#rel-13), [QUA-13](#qua-13), from unticked tasks in old specs): `036c0bf` (2026-12-23)
 
 **Verification at first-pass audit time:** `dotnet build` clean · unit tests 174/174 · integration
 tests 4/4 · live evaluation 24/24 (100%) against the full Aspire stack on `gpt-5.4-nano`. Not
@@ -28,14 +29,15 @@ entry comes from feature 030's design and live drill, read against the code at `
 635/635 and integration tests 30/30 at that merge). The acceptance pass checked, at `b6571b7`, the
 facts its reasons rest on, and nothing else. The eighth pass's one new entry comes from feature 032's
 operations checklist, read against the code at `2868046` (unit tests 863/863 and integration tests 35/35 on
-that content, before the merge).
+that content, before the merge). The ninth pass's two entries come from tasks left unticked in features 001
+and 006, read against the code at `036c0bf`; nothing was run for them.
 
 Each finding cites `file:line` against the tree of the pass that last revised it: `424edfc` unless
 the entry says otherwise, and `87ab634` for entries the third pass rewrote (SEC-4's note, SEC-5,
 REL-6 to REL-9, QUA-7, ACC-1), `0735100` for the fourth pass's two additions, `6e22ddd` for the
-fifth pass's four, `93c0710` for the sixth pass's three, `04ddef8` for the seventh pass's one, and `2868046` for the
-eighth pass's one. Entries not revised since the first pass were not re-verified in the third. Line
-numbers drift; the named symbols do not. SEC-5 in particular **cannot be reproduced at `424edfc`**,
+fifth pass's four, `93c0710` for the sixth pass's three, `04ddef8` for the seventh pass's one,
+`2868046` for the eighth pass's one, and `036c0bf` for the ninth pass's two. Entries not revised since
+the first pass were not re-verified in the third. Line numbers drift; the named symbols do not. SEC-5 in particular **cannot be reproduced at `424edfc`**,
 whose tracked `appsettings.Development.json` still held a real endpoint and deployment name; it is
 true only after #88.
 
@@ -87,6 +89,7 @@ real gaps that a demo can live with; each says why, and when to reopen it.
 | [REL-10](#rel-10) | low | **fixed-in-#159** | A stalled Redis added its client timeout to every chat, on the request path |
 | [REL-11](#rel-11) | low | **fixed-in-#177** | `CompensateOrderMutation` accepted any target status |
 | [REL-12](#rel-12) | medium | **fixed-in-#179** | An approved action whose execution never completed stayed `Executing` forever |
+| [REL-13](#rel-13) | low | accepted | A notification that cannot be read is discarded |
 | [QUA-1](#qua-1) | medium | accepted | Nothing tests the system prompt's behavioural constraints |
 | [QUA-2](#qua-2) | medium | accepted | Evaluation dataset is saturated |
 | [QUA-3](#qua-3) | low | accepted | Nine hardcoded timeouts, none configurable |
@@ -99,6 +102,7 @@ real gaps that a demo can live with; each says why, and when to reopen it.
 | [QUA-10](#qua-10) | low | accepted | Live evaluation sends more chats than one caller's default allowance |
 | [QUA-11](#qua-11) | low | **fixed-in-#179** | `/reject` accepted a reason and dropped it |
 | [QUA-12](#qua-12) | low | accepted | Ended actions, with the names and reasons in them, are kept forever |
+| [QUA-13](#qua-13) | low | accepted | Orders cannot be listed by status, which feature 001 required |
 | [ACC-1](#acc-1) | — | accepted | Domain services are in-memory |
 | [ACC-2](#acc-2) | — | accepted | `NexusOps.Server` and `frontend/` are scaffold |
 
@@ -1066,6 +1070,38 @@ Not done, by design: a lost execution is reported, not repaired ([REL-1](#rel-1)
 
 ---
 
+### REL-13
+**A notification that cannot be read is discarded.** · `low` · `accepted`
+
+*Added in the ninth pass (2026-12-23, against `036c0bf`), from feature 006's task T082, which was left
+undone on purpose. Read from the code, not reproduced.*
+
+When `notification-service` cannot read a message, it logs `notification.parse-failed` and calls
+`channel.nack(msg, false, false)` (`notification-service/src/amqpConsumer.ts:77-83`). The comment there
+leaves the message to "the broker's own dead-letter handling (if configured)". None is configured: the
+queue is declared with no dead-letter exchange (`:49`), and the AppHost's broker definitions set no policy.
+RabbitMQ therefore drops the message. The log line holds the error, but not the action's reference.
+
+The .NET services do not have this gap. Since #177 their failed messages are set aside in
+`<endpoint>_error`, and integration tests cover it for the orchestrator's two action queues. Constitution Principle IV requires dead-letter
+handling on "all saga-to-service queues"; whether this queue counts as one is open to argument.
+
+**Impact.** That one notification is lost, and nobody can say which action it was about. The action's
+record is not affected. Since #166 only the orchestrator can publish to this queue, so the likely cause is a
+change to the message that the service does not follow.
+
+**Proposed fix.** Give the queue a dead-letter exchange and queue. A broker policy in the generated
+definitions is safer than an argument on the queue: RabbitMQ refuses to redeclare an existing queue with
+different arguments, so an upgraded volume would stop the service. Log the message ID as well.
+
+**Effort.** Small.
+
+**Accepted (2026-12-23).** Not needed for a demo, because a notification is only a simulated email, written
+to the log, and the action's record stays right without it. **Reopen if** notifications are really sent, or
+another service starts to publish them.
+
+---
+
 ## Quality & observability
 
 ### QUA-1
@@ -1500,6 +1536,32 @@ person's data is kept. **Reopen if** real people use the system.
 
 ---
 
+### QUA-13
+**Orders cannot be listed by status, which feature 001 required.** · `low` · `accepted`
+
+*Added in the ninth pass (2026-12-23, against `036c0bf`), from feature 001's task T025a, which was deferred
+and never picked up.*
+
+Feature 001's FR-004 says that the Order service must "list orders by status". It offers only
+`GET /orders/anomalies` and `GET /orders/{orderId}` (`OrderEndpoints.cs:11`, `:43`). The `status` parameter
+of the first one filters by the kind of anomaly, not by the order's status. No agent tool lists orders by
+status either.
+
+**Impact.** The agent cannot answer "show me all processing orders". It can list the orders with an anomaly,
+or look up one order by its ID.
+
+**Proposed fix.** Add `GET /orders?status=` and a read-only Direct-path tool, `list_orders_by_status`, with a
+limit on the number of results. The status must include refunds and cancellations made since the start. Add
+the routing rule to the agent's instructions, and cases to the evaluation dataset.
+
+**Effort.** Small. A tenth tool can change how the agent chooses between the others, so the live evaluation
+has to run again.
+
+**Accepted (2026-12-23).** Not needed for a demo, because the demo is about orders with a problem, and those
+can be listed. **Reopen if** somebody needs to browse orders that have no problem.
+
+---
+
 ## Accepted — known, deliberate, not defects
 
 ### ACC-1
@@ -1723,3 +1785,13 @@ This pass also:
 - notes #179 in [REL-1](#rel-1), ACC-2's note, E-2 and E-4.
 
 No entry is `open` any more: each one is fixed, or accepted with a reason. Nothing else was re-verified.
+
+**Ninth pass (2026-12-23, against `036c0bf`).** The register was said to cover every known gap, but the task
+lists of older specs had not been compared with it. This pass read the 13 tasks still unticked in features
+001, 003, 005 and 006. It registers and accepts the two that name a real gap:
+- [REL-13](#rel-13) (`low`, an unreadable notification is discarded), from 006's T082;
+- [QUA-13](#qua-13) (`low`, orders cannot be listed by status), from 001's T025a.
+
+The other eleven are manual checks, or steps of work that has since been merged. The older specs also have
+about 170 unticked checklist questions about how their requirements are worded. Those were not reviewed.
+Nothing else was re-verified, and no entry is `open`.
