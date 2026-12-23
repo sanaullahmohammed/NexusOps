@@ -9,7 +9,8 @@
   <ItemGroup>
     <!-- The bus helper configures MassTransit's RabbitMQ factory. Pinned to the same 8.5.x line as
          every other MassTransit* package. -->
-    <PackageReference Include="MassTransit.RabbitMQ" Version="8.5.12" />
+    <PackageReference Include="MassTransit" Version="8.5.13" />
+    <PackageReference Include="MassTransit.RabbitMQ" Version="8.5.13" />
   </ItemGroup>
 
   <ItemGroup>

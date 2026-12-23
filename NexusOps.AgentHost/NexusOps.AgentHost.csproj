@@ -14,8 +14,8 @@
   <ItemGroup>
     <PackageReference Include="Aspire.StackExchange.Redis" Version="13.6.5" />
     <PackageReference Include="Aspire.RabbitMQ.Client" Version="13.6.5" />
-    <PackageReference Include="MassTransit" Version="8.5.12" />
-    <PackageReference Include="MassTransit.RabbitMQ" Version="8.5.12" />
+    <PackageReference Include="MassTransit" Version="8.5.13" />
+    <PackageReference Include="MassTransit.RabbitMQ" Version="8.5.13" />
     <PackageReference Include="Azure.AI.OpenAI" Version="2.1.0" />
     <PackageReference Include="Microsoft.Agents.AI" Version="1.29.0" />
     <PackageReference Include="Microsoft.Agents.AI.OpenAI" Version="1.29.0" />
