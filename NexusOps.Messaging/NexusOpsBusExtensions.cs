@@ -25,4 +25,19 @@ public static class NexusOpsBusExtensions
         cfg.Host(new Uri(connectionString), h => h.ConnectionName(participant));
         cfg.OverrideDefaultBusEndpointQueueName($"{participant}_bus_{NewId.NextGuid():N}");
     }
+
+    /// <summary>
+    /// Stops a receive endpoint publishing <c>Fault&lt;T&gt;</c> and <c>ReceiveFault</c> events (feature 030,
+    /// D8). No participant may configure the <c>MassTransit:Fault--…</c> exchanges, and nothing consumes
+    /// those events; a refused declare closes the receive channel and the message loops instead of reaching
+    /// <c>_error</c>. A request's fault still goes to its response or fault address.
+    /// </summary>
+    public static void DisableFaultPublishing(IReceiveEndpointConfigurator endpoint) => endpoint.PublishFaults = false;
+
+    /// <summary>
+    /// Disables fault publishing on every endpoint <c>ConfigureEndpoints</c> creates. It does not reach a
+    /// manual <c>ReceiveEndpoint</c>, which must call <see cref="DisableFaultPublishing"/> itself.
+    /// </summary>
+    public static void DisableFaultPublishingOnConfiguredEndpoints(this IBusRegistrationConfigurator configurator) =>
+        configurator.AddConfigureEndpointsCallback((context, name, e) => DisableFaultPublishing(e));
 }

@@ -36,11 +36,13 @@ public sealed class OrderActionSaga : MassTransitStateMachine<OrderActionSagaSta
 
     private readonly TimeSpan _replyTimeout;
     private readonly ILogger<OrderActionSaga> _logger;
+    private readonly OrderActionMetrics _metrics;
 
-    public OrderActionSaga(IOptions<BusRepliesOptions> replies, ILogger<OrderActionSaga> logger)
+    public OrderActionSaga(IOptions<BusRepliesOptions> replies, ILogger<OrderActionSaga> logger, OrderActionMetrics metrics)
     {
         _replyTimeout = TimeSpan.FromSeconds(replies.Value.SendTimeoutSeconds);
         _logger = logger;
+        _metrics = metrics;
 
         InstanceState(x => x.CurrentState);
 
@@ -116,6 +118,11 @@ public sealed class OrderActionSaga : MassTransitStateMachine<OrderActionSagaSta
         During(Executing,
             When(ExecutionCompleted)
                 .ThenAsync(HandleExecutionCompletedAsync));
+
+        // A completion that arrives once the action has an outcome changes nothing: the recorded
+        // outcome stands, and the log says whether the late one agreed (feature 030 FR-013, D7).
+        During(Completed, Failed,
+            When(ExecutionCompleted).Then(LogIgnoredCompletion));
 
         // Once approved (Executing) or resolved (Completed/Rejected), a second Approve/Reject is
         // unconditionally "already decided" -- the decision, whatever it was, cannot be revisited
@@ -271,8 +278,20 @@ public sealed class OrderActionSaga : MassTransitStateMachine<OrderActionSagaSta
     {
         var saga = context.Saga;
         saga.ExecutionOutcome = context.Message.Outcome;
+        saga.ExecutionDetail = context.Message.Detail;
+        saga.ReconciliationReason = context.Message.ReconciliationReason;
         saga.PriorStatus = context.Message.PriorStatus;
         saga.CompletedAt = DateTimeOffset.UtcNow;
+
+        // The operator signal (FR-011): one error log and one count, before the reply, so that an
+        // approval whose reply is dropped is still signalled. A saga retry after a concurrency
+        // conflict can repeat both.
+        if (context.Message.Outcome == OrderActionExecutionOutcome.RequiresReconciliation)
+        {
+            var reason = context.Message.ReconciliationReason ?? "unknown";
+            OrderActionSagaLog.ReconciliationRequired(_logger, saga.CorrelationId, saga.OrderId, saga.ActionType.ToString(), reason);
+            _metrics.ReconciliationRequired(saga.ActionType, reason);
+        }
 
         if (saga.ApprovalResponseAddress is not null)
         {
@@ -288,6 +307,18 @@ public sealed class OrderActionSaga : MassTransitStateMachine<OrderActionSagaSta
 
         var nextState = saga.ExecutionOutcome == OrderActionExecutionOutcome.Executed ? Completed : Failed;
         await context.TransitionToState(nextState);
+    }
+
+    private void LogIgnoredCompletion(BehaviorContext<OrderActionSagaState, OrderActionExecutionCompleted> context)
+    {
+        var recorded = context.Saga.ExecutionOutcome;
+        var arriving = context.Message.Outcome;
+        OrderActionSagaLog.CompletionIgnored(
+            _logger,
+            recorded == arriving ? LogLevel.Information : LogLevel.Warning,
+            context.Saga.CorrelationId,
+            recorded?.ToString() ?? "none",
+            arriving.ToString());
     }
 
     /// <summary>
@@ -321,10 +352,14 @@ public sealed class OrderActionSaga : MassTransitStateMachine<OrderActionSagaSta
         // responding null, which previously left a legitimate retry no better informed than a
         // decision made by someone else entirely (code review finding). Still null while genuinely
         // Executing (no outcome exists yet) or Rejected (no execution ever happened).
+        // A RequiresReconciliation outcome also repeats the stored description, which says what to
+        // check (feature 030 FR-010). A row from before the upgrade has none, and keeps the short text.
         var executionOutcome = context.Saga.ExecutionOutcome;
         var message = executionOutcome is null
             ? "This action has already been decided."
-            : $"This action has already been decided. Outcome: {executionOutcome}.";
+            : string.IsNullOrEmpty(context.Saga.ExecutionDetail)
+                ? $"This action has already been decided. Outcome: {executionOutcome}."
+                : $"This action has already been decided. Outcome: {executionOutcome}. {context.Saga.ExecutionDetail}";
         return new OrderActionDecisionResult(reference, OrderActionDecisionOutcome.AlreadyDecided, executionOutcome, message);
     }
 

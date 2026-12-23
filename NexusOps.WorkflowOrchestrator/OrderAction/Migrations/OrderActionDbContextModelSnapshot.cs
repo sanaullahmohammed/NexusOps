@@ -228,6 +228,9 @@ namespace NexusOps.WorkflowOrchestrator.OrderAction.Migrations
                     b.Property<string>("DecidedBySubject")
                         .HasColumnType("text");
 
+                    b.Property<string>("ExecutionDetail")
+                        .HasColumnType("text");
+
                     b.Property<string>("ExecutionOutcome")
                         .HasColumnType("text");
 
@@ -239,6 +242,9 @@ namespace NexusOps.WorkflowOrchestrator.OrderAction.Migrations
                         .HasColumnType("text");
 
                     b.Property<string>("Reason")
+                        .HasColumnType("text");
+
+                    b.Property<string>("ReconciliationReason")
                         .HasColumnType("text");
 
                     b.Property<Guid?>("RequestRequestId")

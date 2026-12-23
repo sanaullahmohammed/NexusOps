@@ -99,12 +99,15 @@ public sealed class WorkflowOrchestratorFixture : IAsyncLifetime
     /// <summary>
     /// One <c>OrderActionSagaState</c> row, as the saga persisted it: the state, who requested the
     /// action and who decided it (feature 025, FR-020). Every identity part is null when unrecorded.
+    /// Since feature 030 it also carries the recorded outcome (by name) and, for a
+    /// <c>RequiresReconciliation</c> outcome, its reason.
     /// </summary>
     public sealed record OrderActionRow(
         string CurrentState,
         string? RequestedByIssuer, string? RequestedBySubject, string? RequestedByName,
         string? DecidedByIssuer, string? DecidedBySubject, string? DecidedByName,
-        DateTimeOffset? DecidedAt);
+        DateTimeOffset? DecidedAt,
+        string? ExecutionOutcome = null, string? ReconciliationReason = null);
 
     /// <summary>
     /// Reads the saga row for <paramref name="correlationId"/> straight from PostgreSQL, or null when
@@ -120,7 +123,8 @@ public sealed class WorkflowOrchestratorFixture : IAsyncLifetime
         await using var command = new NpgsqlCommand(
             """
             SELECT "CurrentState", "RequestedByIssuer", "RequestedBySubject", "RequestedByName",
-                   "DecidedByIssuer", "DecidedBySubject", "DecidedByName", "DecidedAt"
+                   "DecidedByIssuer", "DecidedBySubject", "DecidedByName", "DecidedAt",
+                   "ExecutionOutcome", "ReconciliationReason"
             FROM "OrderActionSagaState" WHERE "CorrelationId" = @id
             """, connection);
         command.Parameters.AddWithValue("id", correlationId);
@@ -134,7 +138,8 @@ public sealed class WorkflowOrchestratorFixture : IAsyncLifetime
         string? Text(int i) => reader.IsDBNull(i) ? null : reader.GetString(i);
         return new OrderActionRow(
             reader.GetString(0), Text(1), Text(2), Text(3), Text(4), Text(5), Text(6),
-            reader.IsDBNull(7) ? null : reader.GetFieldValue<DateTimeOffset>(7));
+            reader.IsDBNull(7) ? null : reader.GetFieldValue<DateTimeOffset>(7),
+            Text(8), Text(9));
     }
 
     public HttpClient CreateOrderServiceClient() => _app.CreateHttpClient("order-service");

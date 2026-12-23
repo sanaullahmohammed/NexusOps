@@ -319,6 +319,8 @@ Notes:
 
 **Each service has its own bus identity.** Every service connects to RabbitMQ under its own user, with rights limited to the messages it handles: only the agent host can request or decide, and only the orchestrator can execute. The broker enforces this, so a compromised domain service cannot approve its own refund or send an execution command. Residual risk: a compromised agent host, or a leak of its broker credential, can still state any identity. See [ISSUES.md SEC-6](ISSUES.md#sec-6).
 
+**An outcome the workflow cannot confirm is never reported as done.** When a leg of an approved action times out, or its reversal cannot be confirmed, the action ends as `RequiresReconciliation` with a reason, an `Error` log and a counter, and an operator checks it by hand. The system does not guess in either direction. See [OrderActionSaga](#orderactionsaga).
+
 **Saga communication over AMQP.** When sagas dispatch work to domain services, commands flow over RabbitMQ — not HTTP. Full delivery guarantees, retry, and dead-letter handling.
 
 **Domain-pluggable architecture (aspiration, partially met).** The orchestration core (Agent Host, Workflow Orchestrator, Aspire AppHost) is designed to be domain-agnostic, with the E-Commerce domain as a replaceable sample pack, and the same architecture should suit FinOps, ServiceOps, or SupportOps. Today that is only partly true: the core still hardcodes the e-commerce tools, HTTP clients, approval endpoints, system prompt, and per-saga wiring, so a new domain would need core changes. See [ISSUES.md QUA-7](ISSUES.md#qua-7).
@@ -385,7 +387,66 @@ identities, so self-approval would go unchecked until the orchestrator is upgrad
 from before the upgrade have no recorded requester: approving one answers `409 RequesterUnknown`, so
 reject it and request it again.
 
-Parks in `AwaitingApproval` until a human calls `POST /api/approvals/{id}/approve` or `/reject` — a reject transitions straight to the terminal `Rejected` state, no mutation ever happens before that. On approval, `Executing` runs synchronously behind the request; it finalizes in `Completed` or `Failed` depending on the reported `OrderActionExecutionOutcome` (`Executed` / `Failed` / `FailedAndCompensated`) — that outcome, not a saga state, is what a caller actually sees. A confirmed failure partway through (e.g., cancellation's inventory leg faults after the order leg already succeeded) is compensated via a reverting call, reported as `FailedAndCompensated`; an unconfirmed timeout is left uncompensated and reported honestly as `Failed` rather than risking a worse silent inconsistency. A notification is published on every terminal outcome that follows a human decision (`Rejected`, `Completed`, `Failed`-via-execution); the one path with no prior decision — a pre-approval validation failure landing in `Failed` — publishes none.
+Parks in `AwaitingApproval` until a human calls `POST /api/approvals/{id}/approve` or `/reject`. A reject transitions straight to the terminal `Rejected` state, and no mutation ever happens before that. On approval, `Executing` runs synchronously behind the request. It finalizes in `Completed` or `Failed` depending on the reported `OrderActionExecutionOutcome`. That outcome, not a saga state, is what a caller actually sees. There are four:
+
+| Outcome | Meaning | Saga state |
+|---|---|---|
+| `Executed` | Every leg was confirmed. | `Completed` |
+| `Failed` | A service confirmed it changed nothing. | `Failed` |
+| `FailedAndCompensated` | The order changed, the stock release failed (confirmed), and the reversal was confirmed. | `Failed` |
+| `RequiresReconciliation` | A change was made, or may have been, and the workflow could not confirm that it was completed or reverted. | `Failed` |
+
+Every leg recognises a repeat by the action's reference, so a redelivered command reports what already happened and never applies a second time. A reversal undoes only the change this action made. An outcome the workflow cannot confirm is never reported as done: a timeout on a leg is left uncompensated, since compensating an operation that might still succeed risks a worse inconsistency, and it ends as `RequiresReconciliation`. Each outcome carries a description that says which legs were confirmed, which failed and which are unconfirmed. `/approve` answers `200` with the same shape for all four, and a later `/approve` or `/reject` answers `AlreadyDecided` with the recorded outcome and description. A notification is published on every terminal outcome that follows a human decision (`Rejected`, `Completed`, `Failed`-via-execution); the one path with no prior decision, a pre-approval validation failure landing in `Failed`, publishes none.
+
+#### When an action needs reconciliation
+
+`RequiresReconciliation` means a person has to look. The saga records it with a reason and signals it in two ways, once per recorded outcome:
+- an `Error` log, `order_action.reconciliation_required`, with the reference, order id, action type and reason;
+- a counter, `nexusops.order_action.reconciliation_required` (unit `{action}`), on the meter `NexusOps.WorkflowOrchestrator.OrderAction`, tagged `action_type` (`refund` or `cancellation`) and `reason`.
+
+Neither carries a requester, a decider, a name or a token. The counter has no reference tag, because that would make one series per action: an alert on it leads to the log and to query 1 below. Both are at-least-once, since a saga retry after a concurrency conflict can repeat them. The counter is exported over OTLP when Aspire sets `OTEL_EXPORTER_OTLP_ENDPOINT`, and shows on the dashboard under Metrics, `workflow-orchestrator`.
+
+There is no endpoint for reconciliation and no way to mark an item resolved inside the system. The runbook queries database `workfloworchestrator`, table `"OrderActionSagaState"`:
+
+```sql
+-- 1. Actions that need reconciliation, with their reason
+SELECT "CorrelationId", "OrderId", "ActionType", "ReconciliationReason", "ExecutionDetail", "CompletedAt"
+FROM "OrderActionSagaState"
+WHERE "ExecutionOutcome" = 'RequiresReconciliation'
+ORDER BY "CompletedAt";
+
+-- 2. Actions executing for more than two minutes (the legs' worst case is 15 s)
+SELECT "CorrelationId", "OrderId", "ActionType", "DecidedAt"
+FROM "OrderActionSagaState"
+WHERE "CurrentState" = 'Executing' AND "DecidedAt" < now() - interval '2 minutes'
+ORDER BY "DecidedAt";
+```
+
+| Reason | When | Check | Reconcile by hand |
+|---|---|---|---|
+| `order_unconfirmed` | The order change got no answer in time, or its send failed. | `GET /orders/{id}`: is it refunded or cancelled? | If it changed and is a cancellation, check `GET /inventory/{sku}` for each line and release the stock. If it did not change, nothing was applied: the requester asks again. |
+| `restock_unconfirmed` | The order change succeeded; the stock release got no answer in time, or its send failed. | `GET /inventory/{sku}` for each line: was it released? | If not, release it, or revert the order. |
+| `compensation_refused` | The reversal answered that it would not undo the change. | `GET /orders/{id}` (is it still cancelled?) and the stock. | Revert the order, or release the stock, so that the two agree. |
+| `compensation_failed` | The reversal faulted. | As above. | As above. |
+| `compensation_unconfirmed` | The reversal got no answer in time, or its send failed. | As above. | As above. |
+| Query 2: stuck in `Executing` | The execution never reported back. | The orchestrator's `OrderActionExecution_error` queue and log, then the order and the stock. | As above. The row stays `Executing`: nothing expires it yet. |
+
+The domain services keep their orders and their per-action ledgers in memory. After a domain-service restart the orders are back at their seed state and the ledgers are empty, so a repeat of an action from before the restart applies again.
+
+#### Failed messages
+
+A message that fails after its retries goes to its endpoint's `<endpoint>_error` queue. It does not loop, and it does not stop the endpoint. Two things make that work. Each MassTransit participant has read, as well as configure and write, on its own `_error` and `_skipped` names, because RabbitMQ lets a queue bind to an exchange only with read on that exchange. And every receive endpoint of the orchestrator and the domain services sets `PublishFaults = false`, so a failure no longer tries to publish a `Fault<T>` event the participant has no right to publish. A failing request still gets its fault, because it carries a response address.
+
+#### Upgrading to this version
+
+The contract changes are additive: a new outcome value, and two optional fields. Roll out in this order:
+1. the broker definitions, which hold the new read grant. This must come before any orchestrator runs with `PublishFaults = false`, which without the grant is worse than before;
+2. the three domain services (order-service and inventory-service carry the ledgers; all three now run with `PublishFaults = false`);
+3. AgentHost;
+4. the workflow orchestrator, which applies the `AddExecutionDetailAndReconciliationReason` migration at start. The new columns are nullable, so an older orchestrator ignores them.
+
+Locally, the AppHost restarts everything together. A new orchestrator with an old AgentHost still works: `/approve` writes the new outcome as the bare number `3`. Old domain services with a new orchestrator work, but no better than before: a false `FailedAndCompensated` is still possible, and a repeat still answers "already refunded". An action pending at upgrade is decided and executed under the new code. A row finished before the upgrade keeps its outcome, and `AlreadyDecided` reads it. This is separate from the identity upgrade described above.
+
 
 ---
 
@@ -417,6 +478,8 @@ dotnet test NexusOps.IntegrationTests/NexusOps.IntegrationTests.csproj
 ```
 
 The suite runs under the same per-service bus identities as the application: its scenarios connect as `agent-host`, a refusal test checks that another service's credential is refused (`403`) when it publishes an approval or an execution command and that the order is left unchanged, and a users test checks that every participant's connection string opens a connection. The offline suite also covers the bus declaration, the generated rights, the AppHost wiring and bounded saga replies.
+
+The mutation legs have their own cases. Offline, `NexusOps.Tests` covers the per-action ledgers of order-service and inventory-service (a repeat, a concurrent pair, a reversal that undoes only its own change), every row of the saga's outcome table with its exact description, the `RequiresReconciliation` log and counter, a repeated completion, contract compatibility with older messages, and the rights and `PublishFaults` settings that set failed messages aside. `NexusOps.IntegrationTests` adds real-bus cases: a repeated approval executes once, a poisoned message is set aside in `_error` while another approval executes, and a failing request's fault reaches its caller within seconds. The poisoned-message case also reads the broker's log and checks that it refused nothing.
 
 `ci.yml` runs four jobs: `dotnet` (build, unit test, validate the evaluation dataset, and
 compile-only build `NexusOps.IntegrationTests`) and `frontend`/`notification-service` (lint/typecheck)

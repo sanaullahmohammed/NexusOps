@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using NexusOps.Contracts.Messages;
 using NexusOps.InventoryService.Models;
 
 namespace NexusOps.InventoryService.Data;
@@ -8,25 +9,64 @@ namespace NexusOps.InventoryService.Data;
 /// static, immutable seed records — the minimal-touch way to give a cancellation's inventory
 /// restock a real, observable effect (research.md Decision 7). Positive only in this feature (a
 /// restock always adds stock back); a negative delta is not produced by any consumer this feature
-/// adds.
+/// adds. A restock has no natural "already restocked" guard (unlike the order change, whose
+/// eligibility check refuses a repeat only by accident of its status), so a ledger keyed by the
+/// action's reference recognises a repeat and answers it from the record (feature 030, FR-001–FR-003).
 /// </summary>
 public sealed class InventoryMutationOverlay
 {
+    /// <summary>The answer a conflicting delivery gets (contracts/leg-idempotency.md).</summary>
+    public const string KeyConflictReason = "This reference was already used for a different request.";
+
     private readonly ConcurrentDictionary<string, int> _deltas = new(StringComparer.OrdinalIgnoreCase);
 
-    // Unlike ExecuteOrderMutationConsumer's mutation (naturally guarded: a redelivered attempt finds
-    // the order already in its target status and fails eligibility rather than reapplying), a
-    // restock has no such natural guard -- a redelivered ExecuteInventoryRestock would silently
-    // double-credit the same SKUs. TryAdd is atomic: only the first delivery for a given
-    // CorrelationId proceeds (code review finding).
-    private readonly ConcurrentDictionary<Guid, byte> _processedCorrelationIds = new();
+    // One lock covers the lookup, the deltas and the record (feature 030, research.md D2), so two
+    // deliveries of one reference cannot both apply. Reads of a delta stay lock-free.
+    private readonly Lock _restockLock = new();
+    private readonly Dictionary<Guid, InventoryRestockRecord> _restocks = [];
 
     public int GetDelta(string sku) => _deltas.TryGetValue(sku, out var delta) ? delta : 0;
 
-    public void AddDelta(string sku, int quantity) => _deltas.AddOrUpdate(sku, quantity, (_, existing) => existing + quantity);
+    /// <summary>
+    /// Decides one <see cref="ExecuteInventoryRestock"/> by its reference. The first delivery adds each
+    /// line's delta and records the answer; a repeat of the same request (same order, same lines as a
+    /// multiset, SKUs compared case-insensitively) gets the stored answer and changes nothing; a repeat
+    /// with a different request is refused and records nothing. The caller sends the answer after this
+    /// returns, outside the lock.
+    /// </summary>
+    public InventoryRestockDecision Restock(ExecuteInventoryRestock message)
+    {
+        var lines = Normalise(message.Lines);
 
-    /// <summary>Returns <c>true</c> the first time this <paramref name="correlationId"/> is seen; <c>false</c> on any redelivery.</summary>
-    public bool TryMarkProcessed(Guid correlationId) => _processedCorrelationIds.TryAdd(correlationId, 0);
+        lock (_restockLock)
+        {
+            if (_restocks.TryGetValue(message.CorrelationId, out var existing))
+            {
+                return existing.OrderId.Equals(message.OrderId, StringComparison.OrdinalIgnoreCase) && existing.Lines.SequenceEqual(lines)
+                    ? new InventoryRestockDecision(existing.Answer, InventoryRestockDisposition.Replayed)
+                    : new InventoryRestockDecision(
+                        new InventoryRestockExecuted(message.CorrelationId, false, KeyConflictReason),
+                        InventoryRestockDisposition.KeyConflict);
+            }
+
+            foreach (var (sku, quantity) in lines)
+            {
+                _deltas.AddOrUpdate(sku, quantity, (_, current) => current + quantity);
+            }
+
+            var answer = new InventoryRestockExecuted(message.CorrelationId, true, null);
+            _restocks[message.CorrelationId] = new InventoryRestockRecord(message.CorrelationId, message.OrderId, lines, answer);
+            return new InventoryRestockDecision(answer, InventoryRestockDisposition.Applied);
+        }
+    }
+
+    // The lines as a sorted list, so equal multisets compare equal; SKUs upper-cased (invariant) to
+    // match the case-insensitive delta dictionary.
+    private static (string Sku, int Quantity)[] Normalise(InventoryRestockLine[] lines) =>
+        [.. lines
+            .Select(l => (Sku: l.Sku.ToUpperInvariant(), l.Quantity))
+            .OrderBy(l => l.Sku, StringComparer.Ordinal)
+            .ThenBy(l => l.Quantity)];
 }
 
 public static class InventoryMutationOverlayExtensions

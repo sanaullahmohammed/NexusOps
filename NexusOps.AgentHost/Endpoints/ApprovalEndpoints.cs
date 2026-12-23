@@ -71,7 +71,7 @@ public static class ApprovalEndpoints
         })
         .WithName("ApproveOrderAction")
         .WithSummary("Approve a pending refund or cancellation")
-        .WithDescription("Executes the requested mutation and returns the real outcome (Executed, Failed, or FailedAndCompensated), or reports AlreadyDecided/NotFound. The decider is the authenticated caller. Two refusals leave the action pending: 403 SelfApprovalRefused when the caller requested it, and 409 RequesterUnknown when it was requested before requesters were recorded (reject it and request it again).")
+        .WithDescription("Executes the requested mutation and returns the real outcome (Executed, Failed, FailedAndCompensated, or RequiresReconciliation: a change was made, or may have been, and could not be confirmed completed or reverted, so an operator must check it), or reports AlreadyDecided/NotFound. The decider is the authenticated caller. Two refusals leave the action pending: 403 SelfApprovalRefused when the caller requested it, and 409 RequesterUnknown when it was requested before requesters were recorded (reject it and request it again).")
         .Produces<OrderActionDecisionResult>(StatusCodes.Status200OK)
         .Produces(StatusCodes.Status401Unauthorized)
         .ProducesProblem(StatusCodes.Status403Forbidden)

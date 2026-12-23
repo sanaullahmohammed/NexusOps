@@ -1,8 +1,6 @@
 using MassTransit;
-using NexusOps.Contracts.Dtos;
 using NexusOps.Contracts.Messages;
 using NexusOps.OrderService.Data;
-using NexusOps.OrderService.Models;
 
 namespace NexusOps.OrderService.Consumers;
 
@@ -12,83 +10,46 @@ namespace NexusOps.OrderService.Consumers;
 /// 8). Never throws and never silently applies an ineligible mutation (spec.md FR-013): an order
 /// already in a status incompatible with the requested action responds <c>Success: false</c> with
 /// a reason, leaving the overlay untouched.
+/// <para>
+/// Since feature 030 the leg is identified by the action's reference. The overlay decides the
+/// delivery under one lock (<see cref="OrderMutationOverlay.Execute"/>): a repeat gets the first
+/// answer and changes nothing, and a repeat that asks for something else is refused. The answer is
+/// sent after the lock is released. A reply that cannot be sent is logged and swallowed, never
+/// faulted: the change stays recorded, a repeat replays it, and so a fault always means that
+/// nothing was applied (contracts/leg-idempotency.md).
+/// </para>
 /// </summary>
-public sealed class ExecuteOrderMutationConsumer(TimeProvider timeProvider, OrderMutationOverlay overlay) : IConsumer<ExecuteOrderMutation>
+public sealed class ExecuteOrderMutationConsumer(
+    TimeProvider timeProvider,
+    OrderMutationOverlay overlay,
+    ILogger<ExecuteOrderMutationConsumer> logger) : IConsumer<ExecuteOrderMutation>
 {
-    public Task Consume(ConsumeContext<ExecuteOrderMutation> context)
+    public async Task Consume(ConsumeContext<ExecuteOrderMutation> context)
     {
+        var message = context.Message;
         var today = DateOnly.FromDateTime(timeProvider.GetUtcNow().UtcDateTime);
-        var order = OrderStore.GetOrders(today).FirstOrDefault(o =>
-            string.Equals(o.OrderId, context.Message.OrderId, StringComparison.OrdinalIgnoreCase));
+        var seedOrder = OrderStore.GetOrders(today).FirstOrDefault(o =>
+            string.Equals(o.OrderId, message.OrderId, StringComparison.OrdinalIgnoreCase));
 
-        if (order is null)
+        var decision = overlay.Execute(message, seedOrder);
+
+        switch (decision.Disposition)
         {
-            return context.RespondAsync(new OrderMutationExecuted(
-                context.Message.CorrelationId, false, $"Order {context.Message.OrderId} was not found.", "unknown", []));
+            case LegDisposition.Replayed:
+                OrderMutationLog.Replayed(logger, message.CorrelationId, OrderMutationLog.Execute);
+                break;
+            case LegDisposition.KeyConflict:
+                OrderMutationLog.KeyConflict(logger, message.CorrelationId, OrderMutationLog.Execute);
+                break;
         }
 
-        order = order.ApplyOverlay(overlay);
-        var priorStatus = order.Status.ToString();
-        var lineItems = order.LineItems
-            .Select(li => new OrderLineItem(li.Sku, li.ProductName, li.Quantity, li.UnitPrice))
-            .ToArray();
-
-        if (!IsEligible(order.Status, context.Message.ActionType, out var failureReason))
+        try
         {
-            return context.RespondAsync(new OrderMutationExecuted(
-                context.Message.CorrelationId, false, failureReason, priorStatus, lineItems));
+            await context.RespondAsync(decision.Answer);
         }
-
-        if (context.Message.ActionType == OrderActionType.Refund)
+        catch (Exception exception)
         {
-            // Amount is plumbed all the way from the tool call through the saga to this consumer --
-            // it must actually be validated and applied here, not just quoted back to the caller
-            // (code review finding: a $50 refund on a $500 order was previously executed identically
-            // to a full refund, since only Status was ever written).
-            var amount = context.Message.Amount;
-            if (amount is null or <= 0 || amount > order.TotalAmount)
-            {
-                return context.RespondAsync(new OrderMutationExecuted(
-                    context.Message.CorrelationId,
-                    false,
-                    $"Refund amount {amount?.ToString() ?? "(none)"} is not valid for an order totaling {order.TotalAmount}.",
-                    priorStatus,
-                    lineItems));
-            }
-
-            overlay.Set(order.OrderId, OrderStatus.Refunded, amount);
-        }
-        else
-        {
-            overlay.Set(order.OrderId, OrderStatus.Cancelled);
-        }
-
-        return context.RespondAsync(new OrderMutationExecuted(
-            context.Message.CorrelationId, true, null, priorStatus, lineItems));
-    }
-
-    private static bool IsEligible(OrderStatus current, OrderActionType actionType, out string? reason)
-    {
-        switch (actionType)
-        {
-            case OrderActionType.Refund when current == OrderStatus.Refunded:
-                reason = "Order is already refunded.";
-                return false;
-            case OrderActionType.Refund when current == OrderStatus.Cancelled:
-                reason = "Cannot refund a cancelled order.";
-                return false;
-            case OrderActionType.Cancellation when current == OrderStatus.Cancelled:
-                reason = "Order is already cancelled.";
-                return false;
-            case OrderActionType.Cancellation when current == OrderStatus.Refunded:
-                reason = "Cannot cancel a refunded order.";
-                return false;
-            case OrderActionType.Cancellation when current == OrderStatus.Delivered:
-                reason = "Cannot cancel a delivered order.";
-                return false;
-            default:
-                reason = null;
-                return true;
+            OrderMutationLog.ReplyFailed(logger, exception, message.CorrelationId, OrderMutationLog.Execute);
         }
     }
 }

@@ -18,6 +18,11 @@ public static class ServiceCollectionExtensions
 {
     public static IBusRegistrationConfigurator AddOrderActionSaga(this IBusRegistrationConfigurator configurator)
     {
+        // The saga counts an action it cannot confirm (feature 030). Registered here and not in
+        // Program.cs, so the one registration call still brings everything this saga needs; the
+        // configurator is an IServiceCollection.
+        ((IServiceCollection)configurator).AddOrderActionMetrics();
+
         configurator.AddSagaStateMachine<OrderActionSaga, OrderActionSagaState>()
             .EntityFrameworkRepository(r =>
             {

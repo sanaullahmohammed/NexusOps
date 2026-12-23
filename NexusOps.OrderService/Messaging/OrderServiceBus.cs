@@ -16,6 +16,9 @@ public static class OrderServiceBus
             x.AddConsumer<ExecuteOrderMutationConsumer>();
             x.AddConsumer<CompensateOrderMutationConsumer>();
 
+            // No participant may declare MassTransit:Fault--… exchanges; a poison must reach _error, not loop (feature 030, D8).
+            x.DisableFaultPublishingOnConfiguredEndpoints();
+
             x.UsingRabbitMq((context, cfg) =>
             {
                 cfg.UseNexusOpsHost(BusParticipant.OrderService, configuration);

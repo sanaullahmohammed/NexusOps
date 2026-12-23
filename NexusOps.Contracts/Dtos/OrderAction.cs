@@ -49,15 +49,26 @@ public enum OrderActionDecisionOutcome
 }
 
 /// <summary>
-/// The real result of executing an approved action. <c>FailedAndCompensated</c> is distinct from
-/// <c>Failed</c>: the former means a change was made and then reversed; the latter means nothing
-/// was ever changed.
+/// The real result of executing an approved action. The numbers are explicit because they travel
+/// on the bus.
+/// <list type="bullet">
+/// <item><c>Executed</c>: every leg was confirmed.</item>
+/// <item><c>Failed</c>: a service confirmed it changed nothing.</item>
+/// <item><c>FailedAndCompensated</c>: a change was made, then reversed (confirmed).</item>
+/// <item><c>RequiresReconciliation</c>: a change was made, or may have been, and it was neither confirmed complete nor confirmed reversed.</item>
+/// </list>
 /// </summary>
 public enum OrderActionExecutionOutcome
 {
-    Executed,
-    Failed,
-    FailedAndCompensated
+    Executed = 0,
+    Failed = 1,
+    FailedAndCompensated = 2,
+
+    /// <summary>
+    /// A change was made, or may have been made, and the workflow could not confirm that it was
+    /// completed or reverted. Appended, so that no existing number moves on the bus.
+    /// </summary>
+    RequiresReconciliation = 3
 }
 
 /// <summary>
