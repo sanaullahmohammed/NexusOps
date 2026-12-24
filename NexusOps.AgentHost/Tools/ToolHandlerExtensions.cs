@@ -1,6 +1,7 @@
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using NexusOps.AgentHost.Authentication;
+using NexusOps.AgentHost.Services;
 using NexusOps.Contracts;
 
 namespace NexusOps.AgentHost.Tools;
@@ -13,6 +14,7 @@ public static class ToolHandlerExtensions
         services.AddSingleton<OrderTools>();
         services.AddSingleton<InventoryTools>();
         services.AddSingleton<ProductTools>();
+        services.AddSingleton<IPendingApprovalReader, OrderActionApprovalReader>();
 
         services.AddSingleton<IList<AITool>>(sp =>
         {
@@ -31,6 +33,11 @@ public static class ToolHandlerExtensions
                     orderTools.GetOrderDetailsAsync,
                     ToolNames.GetOrderDetails,
                     ToolNames.GetOrderDetailsDescription),
+
+                AIFunctionFactory.Create(
+                    orderTools.ListOrdersByStatusAsync,
+                    ToolNames.ListOrdersByStatus,
+                    ToolNames.ListOrdersByStatusDescription),
 
                 AIFunctionFactory.Create(
                     orderTools.InvestigateOrderRootCauseAsync,

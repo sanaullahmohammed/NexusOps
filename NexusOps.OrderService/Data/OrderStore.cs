@@ -24,6 +24,29 @@ namespace NexusOps.OrderService.Data;
 /// </remarks>
 public static class OrderStore
 {
+    /// <summary>
+    /// Finds one order by its ID, in any case. With <paramref name="includeEvaluationFixtures"/> it
+    /// also finds the evaluation order, which <see cref="GetOrders"/> never returns (feature 037).
+    /// </summary>
+    public static Order? Find(DateOnly today, string orderId, bool includeEvaluationFixtures) =>
+        GetOrders(today)
+            .Concat(includeEvaluationFixtures ? [EvaluationOrder(today)] : [])
+            .FirstOrDefault(o => string.Equals(o.OrderId, orderId, StringComparison.OrdinalIgnoreCase));
+
+    private static Order EvaluationOrder(DateOnly today) => new()
+    {
+        OrderId = EvaluationFixtureData.OrderId,
+        CustomerId = "CUST-901",
+        Status = OrderStatus.Processing,
+        TotalAmount = 39.99m,
+        ExpectedDelivery = today.AddDays(-2),
+        CreatedAt = today.AddDays(-9).ToDateTime(TimeOnly.MinValue),
+        LineItems =
+        [
+            new LineItem { Sku = EvaluationFixtureData.UnavailableSku, ProductName = "Folding Camp Stool", Quantity = 1, UnitPrice = 39.99m }
+        ]
+    };
+
     /// <summary>Returns the seeded orders positioned relative to <paramref name="today"/>.</summary>
     public static IReadOnlyList<Order> GetOrders(DateOnly today) =>
     [

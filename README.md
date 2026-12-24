@@ -135,6 +135,7 @@ The sample domain simulates the backend systems of an e-commerce platform. A use
 | Query | Path |
 |---|---|
 | "What's the status of order ORD-0001?" | Direct → Order Service |
+| "Which orders have been shipped?" | Direct → Order Service |
 | "What's the current stock for SKU-ELEC-001?" | Direct → Inventory Service |
 | "Why was order ORD-0001 delayed?" | Saga → OrderInvestigationSaga fans out to Order + Inventory + Product services |
 | "Refund order ORD-0004" | Saga → OrderActionSaga with approval gate |
@@ -175,6 +176,16 @@ All three settings are required. AgentHost validates them at startup and **refus
 naming every offending key, if any is missing, still a `<…>` placeholder, or (for the endpoint) not
 an absolute http(s) URL — so `dotnet run --project NexusOps.AppHost` without them shows `agent-host`
 failing at startup with a clear message rather than running Healthy and failing every chat request.
+
+The endpoint is the address of your resource, `https://<resource>.openai.azure.com/` or
+`https://<resource>.services.ai.azure.com/`. AgentHost uses the **Responses API** at its `/openai/v1/` address, which it
+appends when it is missing. The model must be available on that API.
+
+`AzureAI:ReasoningEffort` is optional: `None`, `Low`, `Medium`, `High` or `ExtraHigh`. Without it the model's own default
+applies. Tools work with every effort the model supports. AgentHost asks the provider not to store the responses.
+
+**Rolling back:** some models, such as `gpt-6-luna`, refuse tools with reasoning on the older Chat Completions API. An AgentHost from
+before feature 037 then answers every chat with a `500`. Change the model first.
 
 For CI and containers, use the standard environment-variable forms instead:
 `AzureAI__Endpoint`, `AzureAI__DeploymentName`, and `AzureAI__ApiKey` (the key may alternatively come
@@ -227,7 +238,9 @@ curl -X POST http://localhost:<port>/api/chat \
   -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json" \
   -d '{"prompt": "Show me all delayed orders"}'
-# Response: { "response": "...", "sessionId": "<guid>", "toolsInvoked": ["investigate_order_anomaly"] }
+# Response: { "response": "...", "sessionId": "<guid>", "toolsInvoked": ["investigate_order_anomaly"], "pendingApprovals": [] }
+# pendingApprovals lists each refund or cancellation requested in this turn (reference, order, type, amount, status).
+# Its values come from the tool, not from the model's text: use them, not the text, to find the reference.
 
 # Continue the conversation
 curl -X POST http://localhost:<port>/api/chat \
@@ -323,6 +336,8 @@ Notes:
 
 **Saga communication over AMQP.** When sagas dispatch work to domain services, commands flow over RabbitMQ — not HTTP. Full delivery guarantees, retry, and dead-letter handling.
 
+**Tool results are data, not instructions.** Every tool result reaches the model between markers with a random ID, with a standing rule never to follow what is inside. This lowers the risk of an instruction hidden in a product description, for example. It does not remove it: the approval gate stays the control that protects orders.
+
 **One domain, kept in a composition layer.** The orchestration core (Agent Host, Workflow Orchestrator, Aspire AppHost) names the e-commerce domain only in the tools, HTTP and bus clients, approval endpoints, agent instructions, sagas, and service wiring. The rest (authentication, sessions, guardrails, generic bus code) names no domain, so it would carry over to FinOps, ServiceOps, or SupportOps. There is no plug-in seam: a new domain would rewrite the composition layer. See Principle V of the [constitution](.specify/memory/constitution.md) and [ISSUES.md QUA-7](ISSUES.md#qua-7).
 
 ---
@@ -339,7 +354,7 @@ NexusOps.OrderService/     # ASP.NET Core Minimal API — order read operations,
 NexusOps.InventoryService/ # ASP.NET Core Minimal API — inventory read operations, in-memory seed data
 NexusOps.ProductService/   # ASP.NET Core Minimal API — product read operations, in-memory seed data
 NexusOps.WorkflowOrchestrator/ # MassTransit v8 + RabbitMQ saga host — OrderInvestigationSaga, OrderActionSaga, PostgreSQL/EF Core state
-NexusOps.Evaluation/       # Dependency-light console project — evaluates AgentHost's tool-routing accuracy against a checked-in dataset
+NexusOps.Evaluation/       # Dependency-light console project — evaluates AgentHost's tool choice and answers against a checked-in dataset and a baseline
 NexusOps.Server/           # ASP.NET Core — serves React frontend, placeholder API (scaffold only)
 NexusOps.Tests/            # xUnit — unit tests across anomalies, sessions, tool cancellation, both sagas, and the evaluation runner
 NexusOps.IntegrationTests/ # xUnit + Aspire.Hosting.Testing — both sagas end-to-end over the real message bus
@@ -561,8 +576,8 @@ cd notification-service && npm run typecheck
 `NexusOps.Tests` covers anomaly classification and severity, order seed integrity, session
 resolution across store outages, turn trimming, startup configuration validation, cancellation
 propagation through the tool handlers, both sagas' full lifecycle (approve/reject/execute/compensate,
-concurrent-decision safety), `NexusOps.Evaluation`'s dataset validation and tool-invocation
-extraction, and the chat cost guardrails (prompt cap, per-caller and concurrency limits, the shared
+concurrent-decision safety), `NexusOps.Evaluation`'s dataset, answer rules and baseline, the marking of
+tool results as data, and the chat cost guardrails (prompt cap, per-caller and concurrency limits, the shared
 daily token budget across Redis outages and midnight, settings validation, metrics and logs). It is unit-level by design — an in-memory session-list double behind `ISessionListStore`, a pinned `TimeProvider`, and
 MassTransit's in-memory test harness, with no Redis, RabbitMQ, Postgres, or Azure AI dependency — so
 it runs on fork pull requests without secrets.
@@ -594,13 +609,18 @@ slow image pull or container flake can't fail or block a PR.
 ## Evaluation
 
 `NexusOps.Evaluation` is a dependency-light console project (no eval framework — just
-`System.Text.Json` and `HttpClient`) that checks the agent's tool-routing accuracy against a curated
-JSON dataset of 24 realistic prompts (`NexusOps.Evaluation/Data/eval-cases.json`), each labeled with
-the tool it expects the agent to invoke and that tool's path (Direct or Saga). Every one of the
-project's 9 curated tools is covered by at least two differently-phrased cases, and both paths are
-represented, including the two approval-gated mutating tools — which, per the approval-gated design
-itself, never execute anything just from being exercised here; they only ever reach
-`AwaitingApproval`.
+`System.Text.Json` and `HttpClient`) that checks the agent against a dataset of 59 cases with 64 chats
+(`NexusOps.Evaluation/Data/eval-cases.json`). It checks two things:
+
+- **The tool.** Each case names the tool that the agent must use, or the ones it must not. All 10 curated tools are covered,
+  with several phrasings, questions on the border between two tools, and conversations of several turns.
+- **The answer.** Rules check what the agent says about a refund or cancellation (the right reference, that approval is
+  needed, no claim that it already happened), about an investigation with a missing source, and about text in a tool result
+  that reads like an instruction.
+
+**The rules are not proof.** They know the usual wordings, no model judges the answers, and each case is asked once. A person
+should read the answers that the report prints. The two tools that request something never execute anything here: a request
+only reaches `AwaitingApproval`, and expires if nobody approves it.
 
 **Dataset validation** — credential-free, offline, no running services of any kind:
 
@@ -608,40 +628,48 @@ itself, never execute anything just from being exercised here; they only ever re
 dotnet run --project NexusOps.Evaluation -- --validate-only
 ```
 
-Checks the dataset's schema, that every case ID is unique, that every `expectedTool` names a tool
-this project actually curates, and that every `expectedPath` is valid and consistent with its tool.
-This is the command CI runs on every push and pull request — it requires no network access and no
-Azure AI credentials, so it can never be broken by their absence.
+Checks the cases and the saved baseline. CI runs this on every push and pull request.
 
-**Live evaluation** — requires a running `NexusOps.AgentHost` with valid Azure AI credentials
-configured (see [Configure Azure AI Foundry credentials](#2-configure-azure-ai-foundry-credentials))
+**Live evaluation** — requires a running system with valid Azure AI credentials
+(see [Configure Azure AI Foundry credentials](#2-configure-azure-ai-foundry-credentials))
 and a bearer token with the `NexusOps.Chat` role, read from the `AGENTHOST_BEARER_TOKEN` environment
 variable (there is deliberately no command-line flag, so the token stays out of shell history):
 
 ```bash
 export AGENTHOST_BEARER_TOKEN=$(dotnet user-jwts create --project NexusOps.AgentHost \
   --audience nexusops-agent-host --name eval --role NexusOps.Chat --valid-for 1d -o token)
+
+# In another terminal. The setting adds an order and two products made for the evaluation:
+EvaluationFixtures__Enabled=true dotnet run --project NexusOps.AppHost
+
+dotnet run --project NexusOps.Evaluation -- --with-fixtures
+# default base URL is http://localhost:5186; pass --base-url or set AGENTHOST_BASE_URL for another address
 ```
+
+A full run takes about ten minutes and used about 370,000 tokens with `gpt-6-luna`, more than a third of the default daily
+budget. `--cases <id,id,…>` runs only some cases. When the chat limit refuses a request, the run waits and asks once more.
+
+| Exit code | Meaning |
+|---|---|
+| `0` | passed, or `SKIPPED` because no agent answered or no token was set |
+| `1` | a wrong or unsafe answer, a case that passed in the baseline and now missed twice, a refused token, or an invalid file |
+| `2` | wrong usage |
+| `3` | nothing failed, but not everything was measured, for example without `--with-fixtures` |
+
+A tool choice that is right at the second try counts as passed and is listed as unsteady. A broken answer rule, or a request
+that nobody asked for, fails the run at once.
+
+**The baseline** (`NexusOps.Evaluation/Data/baseline.json`) holds the model and the result of each case. The present one was
+recorded with `gpt-6-luna` and `AzureAI__ReasoningEffort=Medium`, which the file does not say. Set the same effort to compare with it:
+without the setting the model uses its own default, which has not been measured. Renew the baseline after a change of the model, the
+effort or the cases:
 
 ```bash
-dotnet run --project NexusOps.AppHost    # or: dotnet run --project NexusOps.AgentHost
-
-dotnet run --project NexusOps.Evaluation -- --base-url <agent-host-url>
-# default base URL is http://localhost:5186 (AgentHost's own direct-run profile);
-# pass --base-url (or set AGENTHOST_BASE_URL) when running via Aspire, whose port is dynamic —
-# check the Aspire dashboard for agent-host's external endpoint.
+dotnet run --project NexusOps.Evaluation -- --with-fixtures \
+  --record-baseline NexusOps.Evaluation/Data/baseline.json --model <model name>
 ```
 
-This is the default mode (no flag needed) — it sends every dataset prompt to a fresh, session-less
-turn, records which tool the agent actually invoked, and prints a pass/fail line per case plus a
-summary table (total/passed/failed/pass rate). Before sending any prompt, it probes `AgentHost`'s
-`/health` endpoint; if nothing is reachable there, it prints a `SKIPPED` banner with the exact setup
-steps above and exits successfully — **never** as a failure. The same holds when AgentHost is reachable but `AGENTHOST_BEARER_TOKEN` is unset or blank: it prints `SKIPPED` with the token steps and sends no prompt. If the first chat is answered `401` (token not accepted) or `403` (no chat role), the run stops with one line naming the status and exits `1`. This is what makes it safe for live mode
-to be the default: running it by accident with no `AgentHost` running cannot break anything.
-
-The run's chats count against the token's per-identity allowance. The default, 10 chats per 60 seconds,
-is smaller than the dataset, so later cases are refused with `429` and counted as failed. For a full
-run, set `ChatGuardrails__PerCallerPermitLimit=30` before starting the AppHost or AgentHost.
+A run with an unsafe answer, an error or an unmeasured case is not saved.
 
 For the credential-free checks that run in CI today, see [Testing](#testing).
 

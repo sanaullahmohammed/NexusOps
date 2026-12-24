@@ -1,6 +1,7 @@
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.AspNetCore.Hosting.Server.Features;
@@ -67,6 +68,9 @@ public sealed class ChatGuardrailTestHost : IAsyncDisposable
 
         builder.Services.AddRouting();
         builder.Services.AddProblemDetails();
+        // As in Program.cs, so that enum values in a response are text (feature 037).
+        builder.Services.ConfigureHttpJsonOptions(options =>
+            options.SerializerOptions.Converters.Add(new JsonStringEnumConverter()));
         builder.Services.AddSingleton<IAgentService>(agent);
         builder.Services.AddSingleton<ITokenTallyStore>(tally);
         builder.Services.AddSingleton<TimeProvider>(clock);
@@ -168,7 +172,7 @@ public sealed class FakeChatAgentService : IAgentService
 
     public void Release() => _gate?.TrySetResult();
 
-    public async Task<(string Response, string SessionId, IReadOnlyList<string> ToolsInvoked)> SendAsync(
+    public async Task<ChatTurnResult> SendAsync(
         string prompt, string? sessionId, CallerIdentity caller, CancellationToken cancellationToken = default)
     {
         lock (_callers) { _callers.Add(caller); }
@@ -184,7 +188,7 @@ public sealed class FakeChatAgentService : IAgentService
         {
             throw ex;
         }
-        return ("ok", sessionId ?? Guid.NewGuid().ToString(), []);
+        return new ChatTurnResult("ok", sessionId ?? Guid.NewGuid().ToString(), [], []);
     }
 }
 

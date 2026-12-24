@@ -1,5 +1,6 @@
 using MassTransit;
 using NexusOps.AgentHost.Authentication;
+using NexusOps.Contracts;
 using NexusOps.Contracts.Dtos;
 using NexusOps.Contracts.Messages;
 using NexusOps.Messaging;
@@ -69,6 +70,42 @@ public sealed class OrderTools(
         {
             logger.LogError(ex, "Failed to retrieve order anomalies");
             return ToolResult<OrderAnomaly[]>.Fail("Order service is temporarily unavailable.");
+        }
+    }
+
+    public async Task<ToolResult<OrderListing>> ListOrdersByStatusAsync(
+        string? status = null,
+        CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            var client = httpClientFactory.CreateClient("order-service");
+            var url = string.IsNullOrWhiteSpace(status)
+                ? "/orders"
+                : $"/orders?status={Uri.EscapeDataString(status)}";
+
+            var result = await client.GetFromJsonAsync<OrderListing>(url, cancellationToken);
+
+            // An answer with no listing in it says nothing about the orders, so it must not read as none.
+            return result?.Orders is null
+                ? ToolResult<OrderListing>.Fail("Order service is temporarily unavailable.")
+                : ToolResult<OrderListing>.Ok(result);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            // The caller went away. A timeout of the call itself is an outage and is reported below.
+            throw;
+        }
+        catch (HttpRequestException ex) when (ex.StatusCode == System.Net.HttpStatusCode.BadRequest)
+        {
+            logger.LogWarning(ex, "Rejected order status filter {Status}", status);
+            return ToolResult<OrderListing>.Fail(
+                $"'{status}' is not a valid order status. Valid values are: {string.Join(", ", OrderStatusNames.All)}. Omit the status to list all orders.");
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(ex, "Failed to list orders");
+            return ToolResult<OrderListing>.Fail("Order service is temporarily unavailable.");
         }
     }
 

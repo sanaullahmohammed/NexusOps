@@ -28,7 +28,7 @@ public class SessionOwnershipTests
         var options = new ConversationSessionOptions { StoreTimeoutMilliseconds = boundMs };
         var store = new RedisConversationStore(list, Options.Create(options), new Logger<RedisConversationStore>(logs));
         var agent = FakeAgent.Echoing("reply");
-        var service = new AgentService(agent, store, Options.Create(options), new Logger<AgentService>(logs), NoOpDailyTokenBudget.Instance, new CallerContext());
+        var service = new AgentService(agent, store, Options.Create(options), new Logger<AgentService>(logs), NoOpDailyTokenBudget.Instance, new CallerContext(), NoOpPendingApprovalReader.Instance);
         return new Rig(service, agent, list, logs, store, options);
     }
 
@@ -36,13 +36,13 @@ public class SessionOwnershipTests
     public async Task ABobWhoPresentsAlicesIdentifier_GetsANewSession_AndAliceIsUntouched()
     {
         var r = Create();
-        var (_, aliceId, _) = await r.Service.SendAsync("alice secret", null, TestCallers.Alice);
+        var (_, aliceId, _, _) = await r.Service.SendAsync("alice secret", null, TestCallers.Alice);
         var key = KeyOf(Alice, aliceId);
         var before = r.List.ElementsOf(key);
         var ttl = r.List.TtlOf(key);
         var callsBefore = r.List.Calls.Count;
 
-        var (_, bobId, _) = await r.Service.SendAsync("bob asks", aliceId, TestCallers.Bob);
+        var (_, bobId, _, _) = await r.Service.SendAsync("bob asks", aliceId, TestCallers.Bob);
 
         Assert.NotEqual(aliceId, bobId);
         // The model got only Bob's own prompt.
@@ -56,7 +56,7 @@ public class SessionOwnershipTests
         Assert.Equal(2, r.List.ElementsOf(KeyOf(Bob, bobId)).Count);
 
         // Alice's next turn sees her full history.
-        var (_, again, _) = await r.Service.SendAsync("alice again", aliceId, TestCallers.Alice);
+        var (_, again, _, _) = await r.Service.SendAsync("alice again", aliceId, TestCallers.Alice);
         Assert.Equal(aliceId, again);
         Assert.Equal(3, r.Agent.LastMessages.Count);
         Assert.Equal("alice secret", r.Agent.LastMessages[0].Text);
@@ -77,7 +77,7 @@ public class SessionOwnershipTests
         // The save happens after the model call; recover before it by recovering as soon as the model has run.
         while (r.Agent.CallCount == 0) await Task.Delay(1);
         r.List.Recover(SessionListOp.Read);
-        var (_, id, _) = await task.WaitAsync(Guard);
+        var (_, id, _, _) = await task.WaitAsync(Guard);
 
         Assert.Equal(aliceId, id);
         Assert.Single(r.Agent.LastMessages);
@@ -112,7 +112,7 @@ public class SessionOwnershipTests
         var v2 = $"nexusops:session:v2:{id}";
         r.List.SeedRaw(v2, TimeSpan.FromMinutes(4), """{"role":"user","content":"old","timestamp":"2026-12-08T00:00:00+00:00"}""");
 
-        var (_, newId, _) = await r.Service.SendAsync("hello", id, TestCallers.Alice);
+        var (_, newId, _, _) = await r.Service.SendAsync("hello", id, TestCallers.Alice);
         await r.Service.SendAsync("again", newId, TestCallers.Alice);
         await r.Store.DeleteSessionAsync(Alice, id);
 
@@ -125,7 +125,7 @@ public class SessionOwnershipTests
     public async Task ATurnOnSomeoneElsesIdentifier_LogsNothingAboutTheMismatch()
     {
         var r = Create();
-        var (_, aliceId, _) = await r.Service.SendAsync("hi", null, TestCallers.Alice);
+        var (_, aliceId, _, _) = await r.Service.SendAsync("hi", null, TestCallers.Alice);
         var entriesBefore = r.Logs.Entries.Count;
 
         await r.Service.SendAsync("bob asks", aliceId, TestCallers.Bob);

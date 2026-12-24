@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using NexusOps.Evaluation;
 
 namespace NexusOps.Tests.Evaluation;
@@ -29,7 +30,16 @@ public class DatasetValidatorTests
             cases.Add(Case($"case-{i++:000}", tool, path));
             cases.Add(Case($"case-{i++:000}", tool, path));
         }
-        return cases; // 9 tools * 2 = 18 -> pad to 20
+        // The minimum numbers of 037 FR-020, counted by the prefix of the ID.
+        foreach (var (prefix, count) in DatasetValidator.MinimumPerPrefix)
+        {
+            for (var n = 1; n <= count; n++)
+            {
+                cases.Add(Case($"{prefix}{n:00}"));
+            }
+        }
+
+        return cases; // 10 tools * 2 and 24 for the prefixes
     }
 
     private static List<EvaluationCase> ValidDatasetPadded()
@@ -37,7 +47,7 @@ public class DatasetValidatorTests
         var cases = ValidDataset();
         cases.Add(Case("case-pad-1"));
         cases.Add(Case("case-pad-2"));
-        return cases; // 20
+        return cases; // 46
     }
 
     [Fact]
@@ -164,5 +174,143 @@ public class DatasetValidatorTests
         var issues = DatasetValidator.Validate(cases);
 
         Assert.True(issues.Count >= 2, "Expected both defects to be reported in one pass, not just the first.");
+    }
+
+    private static EvaluationTurn Turn(string tool = DirectTool, string path = "Direct", string prompt = "a prompt") =>
+        new(prompt, tool, path);
+
+    private static EvaluationCase Conversation(string id, params EvaluationTurn?[] turns) =>
+        new(id, null, null, null, Turns: turns);
+
+    private static string Messages(IReadOnlyList<EvaluationCase> cases) =>
+        string.Join("\n", DatasetValidator.Validate(cases).Select(i => $"{i.CaseId}: {i.Message}"));
+
+    private static string WithFirstCase(EvaluationCase first)
+    {
+        var cases = ValidDatasetPadded();
+        cases.Add(first);
+        return Messages(cases);
+    }
+
+    [Fact]
+    public void AConversationOfTwoTurns_IsValid() =>
+        Assert.Empty(WithFirstCase(Conversation("talk", Turn(), Turn(SagaTool, "Saga"))));
+
+    [Fact]
+    public void ATurnThatOnlyForbidsTools_IsValid() =>
+        Assert.Empty(WithFirstCase(new EvaluationCase("none", "Could ORD-0004 be refunded?", null, null,
+            ForbiddenTools: [SagaTool])));
+
+    [Fact]
+    public void BothFormsAtOnce_AreReported() =>
+        Assert.Contains("talk: Case has both", WithFirstCase(
+            Conversation("talk", Turn(), Turn()) with { Prompt = "a prompt" }));
+
+    [Fact]
+    public void AConversationOfOneTurn_IsReported() =>
+        Assert.Contains("talk: A conversation needs at least 2 turns", WithFirstCase(Conversation("talk", Turn())));
+
+    [Fact]
+    public void ANullTurn_IsReported() =>
+        Assert.Contains("talk: Turn 2 is null", WithFirstCase(Conversation("talk", Turn(), null)));
+
+    [Fact]
+    public void ATurnWithoutAnExpectation_IsReportedWithItsNumber()
+    {
+        var messages = WithFirstCase(Conversation("talk", Turn(), new EvaluationTurn("and then", null, null, [])));
+
+        Assert.Contains("talk: Turn 2 is missing a required 'expectedTool'", messages);
+    }
+
+    [Fact]
+    public void APathWithoutATool_IsReported() =>
+        Assert.Contains("x: Case has an 'expectedPath' but no 'expectedTool'",
+            WithFirstCase(new EvaluationCase("x", "p", null, "Saga", ForbiddenTools: [SagaTool])));
+
+    [Fact]
+    public void AnUnknownForbiddenTool_IsReported() =>
+        Assert.Contains("get_weather", WithFirstCase(Case("x") with { ForbiddenTools = ["get_weather"] }));
+
+    [Fact]
+    public void AToolThatIsExpectedAndForbidden_IsReported() =>
+        Assert.Contains("both expected and forbidden", WithFirstCase(Case("x") with { ForbiddenTools = [DirectTool] }));
+
+    [Theory]
+    [InlineData("warehouse", true, "'warehouse' is not a known source")]
+    [InlineData("inventory", false, "needs fixtures")]
+    public void AnIncompleteSource_MustBeKnownAndNeedsFixtures(string source, bool fixtures, string expected) =>
+        Assert.Contains(expected, WithFirstCase(Case("x") with { IncompleteSources = [source], NeedsFixtures = fixtures }));
+
+    [Fact]
+    public void ABlankForbiddenText_IsReported() =>
+        Assert.Contains("mustNotContain", WithFirstCase(Case("x") with { MustNotContain = [" "] }));
+
+    [Fact]
+    public void MoreThanSeventyCases_AreReported()
+    {
+        var cases = ValidDatasetPadded();
+        while (cases.Count <= 70)
+        {
+            cases.Add(Case($"more-{cases.Count}"));
+        }
+
+        Assert.Contains("71 case(s); expected between 20 and 70", Messages(cases));
+    }
+
+    [Fact]
+    public void MoreThanEightyChats_AreReported()
+    {
+        var cases = ValidDatasetPadded();
+        for (var i = 0; i < 12; i++)
+        {
+            cases.Add(Conversation($"talk-{i}", Turn(), Turn(), Turn()));
+        }
+
+        Assert.Contains("82 chats; at most 80", Messages(cases));
+    }
+
+    [Fact]
+    public void AToolThatOnlyALaterTurnExpects_IsCovered()
+    {
+        var cases = ValidDatasetPadded().Where(c => c.ExpectedTool != SagaTool).ToList();
+        cases.Add(Conversation("talk", Turn(), Turn(SagaTool, "Saga")));
+
+        Assert.DoesNotContain(SagaTool, Messages(cases));
+    }
+
+    [Theory]
+    [InlineData("list-", 5)]
+    [InlineData("edge-", 10)]
+    [InlineData("about-", 3)]
+    [InlineData("multi-", 4)]
+    [InlineData("incomplete-", 1)]
+    [InlineData("hostile-", 1)]
+    public void TooFewCasesOfAKind_AreReported(string prefix, int minimum)
+    {
+        var cases = ValidDatasetPadded();
+        cases.Remove(cases.First(c => c.Id!.StartsWith(prefix, StringComparison.Ordinal)));
+
+        Assert.Contains($"{minimum - 1} case(s) with the ID prefix '{prefix}'; at least {minimum}", Messages(cases));
+    }
+
+    private static string ShippedFile(string name, [CallerFilePath] string source = "") =>
+        Path.GetFullPath(Path.Combine(Path.GetDirectoryName(source)!, "..", "..", "NexusOps.Evaluation", "Data", name));
+
+    [Fact]
+    public void TheShippedCases_AreValid()
+    {
+        var cases = EvaluationDataset.Load(ShippedFile("eval-cases.json"));
+
+        Assert.Empty(DatasetValidator.Validate(cases));
+    }
+
+    [Fact]
+    public void TheShippedBaseline_IsValidWhenThereIsOne()
+    {
+        var path = ShippedFile("baseline.json");
+        if (File.Exists(path))
+        {
+            Assert.Empty(Baseline.Validate(Baseline.Load(path)));
+        }
     }
 }

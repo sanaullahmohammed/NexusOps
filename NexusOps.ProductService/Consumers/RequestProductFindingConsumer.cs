@@ -1,4 +1,5 @@
 using MassTransit;
+using NexusOps.Contracts;
 using NexusOps.Contracts.Dtos;
 using NexusOps.Contracts.Messages;
 using NexusOps.ProductService.Data;
@@ -10,7 +11,7 @@ namespace NexusOps.ProductService.Consumers;
 /// A SKU with no product record doesn't fail the whole source — it's reported in
 /// <c>SkusNotFound</c> (spec.md Edge Cases).
 /// </summary>
-public sealed class RequestProductFindingConsumer : IConsumer<RequestProductFinding>
+public sealed class RequestProductFindingConsumer(EvaluationFixtureSettings? fixtures = null) : IConsumer<RequestProductFinding>
 {
     public Task Consume(ConsumeContext<RequestProductFinding> context)
     {
@@ -19,8 +20,7 @@ public sealed class RequestProductFindingConsumer : IConsumer<RequestProductFind
 
         foreach (var sku in context.Message.Skus)
         {
-            var product = ProductStore.Products.FirstOrDefault(p =>
-                string.Equals(p.Sku, sku, StringComparison.OrdinalIgnoreCase));
+            var product = ProductStore.Find(sku, fixtures?.Enabled is true);
 
             if (product is null)
             {

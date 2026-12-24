@@ -1,3 +1,4 @@
+using NexusOps.Contracts;
 using NexusOps.Contracts.Dtos;
 using NexusOps.InventoryService.Data;
 
@@ -26,8 +27,14 @@ public static class InventoryEndpoints
             return Results.Ok(alerts);
         });
 
-        app.MapGet("/inventory/{sku}", (string sku, InventoryMutationOverlay overlay) =>
+        app.MapGet("/inventory/{sku}", (string sku, InventoryMutationOverlay overlay, EvaluationFixtureSettings fixtures) =>
         {
+            // Feature 037: the same answer as RequestInventoryFindingConsumer gives for this item.
+            if (fixtures.Enabled && string.Equals(sku, EvaluationFixtureData.UnavailableSku, StringComparison.OrdinalIgnoreCase))
+            {
+                return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
+            }
+
             var record = InventoryStore.Records.FirstOrDefault(r =>
                 string.Equals(r.Sku, sku, StringComparison.OrdinalIgnoreCase));
 

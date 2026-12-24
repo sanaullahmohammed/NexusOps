@@ -68,4 +68,41 @@ public class CliOptionsTests
 
         Assert.Contains("--base-url", ex.Message);
     }
+
+    [Fact]
+    public void WithFixtures_IsOffUnlessTheFlagIsGiven()
+    {
+        Assert.False(CliOptions.Parse([]).WithFixtures);
+        Assert.True(CliOptions.Parse(["--with-fixtures"]).WithFixtures);
+    }
+
+    [Fact]
+    public void Cases_AreSplitAtCommas()
+    {
+        var options = CliOptions.Parse(["--cases", "list-01, edge-01,list-01,"]);
+
+        Assert.Equal(["list-01", "edge-01"], options.CaseIds);
+    }
+
+    [Fact]
+    public void RecordBaseline_TakesAPathAndAModel()
+    {
+        var options = CliOptions.Parse(["--record-baseline", "out.json", "--model", "model-x"]);
+
+        Assert.Equal("out.json", options.RecordBaselinePath);
+        Assert.Equal("model-x", options.Model);
+    }
+
+    [Theory]
+    [InlineData("--record-baseline", "out.json")]                                  // no model
+    [InlineData("--record-baseline", "out.json", "--model", " ")]                  // a blank model
+    [InlineData("--model", "model-x")]                                             // a model for nothing
+    [InlineData("--record-baseline", "out.json", "--model", "m", "--cases", "a")]  // not a full run
+    [InlineData("--record-baseline", "out.json", "--model", "m", "--validate-only")] // nothing is run
+    [InlineData("--cases", " , ")]
+    [InlineData("--cases")]
+    [InlineData("--record-baseline")]
+    [InlineData("--model")]
+    public void AFlagCombinationThatCannotBeHonoured_IsWrongUsage(params string[] args) =>
+        Assert.Throws<CliUsageException>(() => CliOptions.Parse(args));
 }

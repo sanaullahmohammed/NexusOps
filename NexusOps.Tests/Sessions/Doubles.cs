@@ -4,6 +4,7 @@ using Microsoft.Extensions.AI;
 using NexusOps.AgentHost.Configuration;
 using NexusOps.AgentHost.Guardrails;
 using NexusOps.AgentHost.Services;
+using NexusOps.Contracts.Dtos;
 
 namespace NexusOps.Tests.Sessions;
 
@@ -151,6 +152,14 @@ public sealed class FakeConversationStore : IConversationStore
         _sessions.Remove(sessionId);
         return Task.FromResult(ConfirmDeletes);
     }
+}
+
+/// <summary>A reader that finds no pending request (feature 037).</summary>
+public sealed class NoOpPendingApprovalReader : IPendingApprovalReader
+{
+    public static readonly NoOpPendingApprovalReader Instance = new();
+
+    public IReadOnlyList<PendingApproval> Read(IEnumerable<ChatMessage> messages) => [];
 }
 
 /// <summary>A daily token budget that never refuses and records nothing (feature 018).</summary>

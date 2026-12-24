@@ -28,6 +28,31 @@ public class AzureAIOptionsValidationTests
         Assert.Equal("test-deployment", options.DeploymentName);
     }
 
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("none")]
+    [InlineData("Low")]
+    [InlineData("medium")]
+    [InlineData("HIGH")]
+    [InlineData("extrahigh")]
+    [InlineData(" low ")]
+    public void AReasoningEffort_IsOptional_AndIgnoresCase(string? value) =>
+        Resolve([.. AzureAITestHost.Valid(), ("AzureAI:ReasoningEffort", value)]);
+
+    [Theory]
+    [InlineData("off")]
+    [InlineData("0")]
+    [InlineData("none,low")]
+    [InlineData("<your-effort>")]
+    public void AnUnknownReasoningEffort_IsRefused_NamingTheKeyAndTheValidValues(string value)
+    {
+        var failure = Assert.Single(FailuresFor([.. AzureAITestHost.Valid(), ("AzureAI:ReasoningEffort", value)]));
+
+        Assert.Contains("AzureAI:ReasoningEffort", failure);
+        Assert.Contains("None, Low, Medium, High, ExtraHigh", failure);
+    }
+
     [Fact]
     public void NoSettings_NamesAllThreeKeysInOneFailure()
     {
@@ -73,6 +98,30 @@ public class AzureAIOptionsValidationTests
     [InlineData("  https://example.test/  ")]  // ASCII padding: System.Uri accepts it as given
     public void HttpAndHttpsEndpoints_AreAccepted(string endpoint) =>
         Assert.Equal(endpoint, Resolve(With("AzureAI:Endpoint", endpoint)).Endpoint);
+
+    [Theory]
+    [InlineData("https://example.test", "https://example.test/openai/v1/")]
+    [InlineData("  https://example.test/  ", "https://example.test/openai/v1/")]
+    [InlineData("https://example.test/openai/v1", "https://example.test/openai/v1/")]
+    [InlineData("https://example.test/OpenAI/v1/", "https://example.test/OpenAI/v1/")]
+    [InlineData("https://gateway.test:8443/team-a/", "https://gateway.test:8443/team-a/openai/v1/")]
+    public void TheEndpoint_IsTheResourceOrItsV1Address(string endpoint, string v1) =>
+        Assert.Equal(v1, Resolve(With("AzureAI:Endpoint", endpoint)).GetV1Endpoint().AbsoluteUri);
+
+    [Theory]
+    [InlineData("https://example.test/openai/v1/responses")]
+    [InlineData("https://example.test/openai/responses?api-version=2025-04-01-preview")]
+    [InlineData("https://example.test/openai/deployments/x/chat/completions")]
+    [InlineData("https://example.test/?api-version=1")]
+    [InlineData("https://example.test/openai/v1/#x")]
+    public void TheAddressOfOneOperation_IsRefused_InsteadOfFailingEveryChat(string endpoint)
+    {
+        var failure = Assert.Single(FailuresFor(With("AzureAI:Endpoint", endpoint)));
+
+        Assert.Contains("AzureAI:Endpoint", failure);
+        Assert.Contains("/openai/v1", failure);
+        Assert.DoesNotContain("example.test", failure);
+    }
 
     [Fact]
     public void AllInvalid_ReportsEveryKeyAtOnce()
