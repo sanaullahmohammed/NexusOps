@@ -41,7 +41,7 @@
 
 ## Non-Functional Requirements
 
-- [x] CHK016 Are observability/logging requirements specified for this feature's lifecycle (investigation started/degraded/completed), comparable in rigor to feature 002's FR-012 structured log events — or does this feature's spec stay silent on what, if anything, gets logged? [Gap, Non-Functional] — *Reviewed 2026-12-23: the spec is silent, and the workflow logs no progress. Registered as ISSUES.md REL-15.*
+- [x] CHK016 Are observability/logging requirements specified for this feature's lifecycle (investigation started/degraded/completed), comparable in rigor to feature 002's FR-012 structured log events — or does this feature's spec stay silent on what, if anything, gets logged? [Gap, Non-Functional] — *Reviewed 2026-12-23: the spec is silent, and the workflow logs no progress. Registered as ISSUES.md REL-15, fixed in #189.*
 - [x] CHK017 Are authorization requirements for who may request a root-cause investigation addressed, or explicitly marked out of scope rather than simply absent? [Gap, Non-Functional]
 
 ## Dependencies & Assumptions

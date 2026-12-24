@@ -52,7 +52,7 @@ A ticked item is answered by the documents, at the place named after the arrow. 
 - [x] CHK025 Is it specified where a requester's display name and the reason of a request may appear, and where not? [Completeness, Spec §FR-016, §FR-020, §FR-029] → contracts/approval-endpoints.md
 - [x] CHK026 Are approvers told where a rejection reason ends up, so that they put nothing confidential in it? [Coverage, Spec §FR-036] → README.md; the endpoint's description
 - [x] CHK027 Do the rules on names in notifications agree with a reason that a person writes freely? [Consistency, Spec §FR-029, §SC-008] → SC-008, corrected on 2026-12-23
-- [x] CHK028 Is it defined how long names and reasons are kept? Ended actions are never deleted, and this feature adds a free text to them. [Gap] — *Reviewed 2026-12-23: not defined. Registered as ISSUES.md QUA-12.*
+- [x] CHK028 Is it defined how long names and reasons are kept? Ended actions are never deleted, and this feature adds a free text to them. [Gap] — *Reviewed 2026-12-23: not defined. Registered as ISSUES.md QUA-12, fixed in #189.*
 
 ## Notes
 

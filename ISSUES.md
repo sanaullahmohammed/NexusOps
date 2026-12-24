@@ -18,7 +18,9 @@ entries accepted, [QUA-11](#qua-11) added): `b6571b7` (2026-12-23) - **Eighth pa
 ([SEC-10](#sec-10), [REL-14](#rel-14), [REL-15](#rel-15), from unticked checklist questions in old
 specs): `fea3b76` (2026-12-23) - **Eleventh pass**
 ([QUA-14](#qua-14) added; feature 037's #185 closes four entries, and [QUA-2](#qua-2) in part): `890bdd1` (2026-12-24) - **Twelfth pass**
-([QUA-15](#qua-15) added; feature 039's #187 closes four entries): `d0310bd` (2026-12-24)
+([QUA-15](#qua-15) added; feature 039's #187 closes four entries): `d0310bd` (2026-12-24) - **Thirteenth pass**
+(feature 041's #189 closes three entries): `0817813` (2026-12-24) - **Fourteenth pass**
+(feature 043's #190 closes five entries): `74e0949` (2026-12-24)
 
 **Verification at first-pass audit time:** `dotnet build` clean · unit tests 174/174 · integration
 tests 4/4 · live evaluation 24/24 (100%) against the full Aspire stack on `gpt-5.4-nano`. Not
@@ -39,7 +41,9 @@ checklist questions left unticked in eight specs, read against the code at `fea3
 on a separate RabbitMQ container; the other two were not run. The eleventh pass's one new entry was found by the agent itself in
 feature 037's live evaluation, and checked against the seed data at `890bdd1` (unit tests 1278/1278 and integration tests 35/35 on
 that content, before the merge). The twelfth pass's one new entry is a test that failed once during feature 039 (unit tests 1303/1303,
-and integration tests 34/35 and then 35/35, on the content of `d0310bd`, before the merge).
+and integration tests 34/35 and then 35/35, on the content of `d0310bd`, before the merge). The thirteenth pass adds no entry (unit tests
+1397/1397 and integration tests 41/41 on the content of `0817813`, before the merge). Nor does the fourteenth (unit tests 1540/1540 and
+integration tests 43/43 on the content of `74e0949`, before the merge).
 
 Each finding cites `file:line` against the tree of the pass that last revised it: `424edfc` unless
 the entry says otherwise, and `87ab634` for entries the third pass rewrote (SEC-4's note, SEC-5,
@@ -83,16 +87,16 @@ real gaps that a demo can live with; each says why, and when to reopen it.
 | [SEC-4](#sec-4) | low | **fixed-in-#88** | Tracked `appsettings.Development.json` had drifted from its documented placeholder shape |
 | [SEC-5](#sec-5) | medium | **fixed-in-#150** | AzureAI configuration was never validated at startup; the lazy guards missed the placeholders |
 | [SEC-6](#sec-6) | high | **fixed-in-#166** | Anything that could publish to the bus could forge a requester or a decider |
-| [SEC-7](#sec-7) | low | accepted | One identity can spend the whole shared daily token budget |
+| [SEC-7](#sec-7) | low | **fixed-in-#190** | One identity could spend the whole shared daily token budget |
 | [SEC-8](#sec-8) | medium | accepted | The domain services' HTTP reads are anonymous inside the network |
 | [SEC-9](#sec-9) | medium | accepted | The broker is reachable from the whole network, over plain AMQP |
-| [SEC-10](#sec-10) | low | accepted | Changing the identity provider gives everyone a new identity |
+| [SEC-10](#sec-10) | low | **fixed-in-#190** | Changing the identity provider let people approve their own requests, and no document described the change |
 | [REL-1](#rel-1) | medium | accepted | Retry coverage stops exactly at the network legs |
 | [REL-2](#rel-2) | medium | **fixed-in-#159** | The session store had a lost-update race |
 | [REL-3](#rel-3) | medium | **fixed-in-#179** | Approval sagas parked in `AwaitingApproval` forever |
 | [REL-4](#rel-4) | medium | **fixed-in-#177** | Compensation failure was silent — no dead-letter, no alert |
 | [REL-5](#rel-5) | medium | **fixed-in-#177** | Mutation legs had no idempotency keys |
-| [REL-6](#rel-6) | medium | accepted | No signal on model-provider reachability |
+| [REL-6](#rel-6) | medium | **fixed-in-#190** | No signal said that the model provider failed |
 | [REL-7](#rel-7) | medium | accepted | The model provider is an unmitigated single point of failure for the chat surface |
 | [REL-8](#rel-8) | — | accepted | Approval and tool calls block an HTTP request on a saga round-trip |
 | [REL-9](#rel-9) | medium | **fixed-in-#150** | `/approve`'s timeout response claimed an unconfirmed approval was recorded |
@@ -101,22 +105,22 @@ real gaps that a demo can live with; each says why, and when to reopen it.
 | [REL-12](#rel-12) | medium | **fixed-in-#179** | An approved action whose execution never completed stayed `Executing` forever |
 | [REL-13](#rel-13) | low | **fixed-in-#187** | A notification that could not be read was discarded |
 | [REL-14](#rel-14) | low | **fixed-in-#187** | `notification-service` could stop without a sign, or crash, when the broker cancelled or refused it |
-| [REL-15](#rel-15) | low | accepted | An investigation has no time limit, is never deleted, and logs no progress |
+| [REL-15](#rel-15) | low | **fixed-in-#189** | An investigation had no time limit, was never deleted, and logged no progress |
 | [QUA-1](#qua-1) | medium | **fixed-in-#185** | Nothing tested the system prompt's behavioural constraints |
 | [QUA-2](#qua-2) | medium | accepted, partly fixed in #185 | Evaluation dataset is saturated |
-| [QUA-3](#qua-3) | low | accepted | Nine hardcoded timeouts, none configurable |
+| [QUA-3](#qua-3) | low | **fixed-in-#190** | Nine timeouts were hardcoded, and none was configurable |
 | [QUA-4](#qua-4) | low | accepted | History trimming is turn-counted, not token-counted |
 | [QUA-5](#qua-5) | low | **fixed-in-#187** | `notification-service` had no tests (`frontend/`: see [ACC-2](#acc-2)) |
 | [QUA-6](#qua-6) | low | **fixed-in-#185** | Tool results entered model context undelimited |
 | [QUA-7](#qua-7) | medium | accepted | The orchestration core is not domain-agnostic; Constitution Principle V required it until 2.0.0 |
-| [QUA-8](#qua-8) | low | accepted | The first daily-tally write after startup can time out, logging a spurious degraded/recovered pair |
+| [QUA-8](#qua-8) | low | **fixed-in-#190** | The first daily-tally write after startup could log a false warning, and a stop lost the last counts |
 | [QUA-9](#qua-9) | low | **fixed-in-#179** | Approvers had no way to find pending actions |
 | [QUA-10](#qua-10) | low | **fixed-in-#185** | Live evaluation sent more chats than one caller's default allowance, and counted the refused ones as failures |
 | [QUA-11](#qua-11) | low | **fixed-in-#179** | `/reject` accepted a reason and dropped it |
-| [QUA-12](#qua-12) | low | accepted | Ended actions, with the names and reasons in them, are kept forever |
+| [QUA-12](#qua-12) | low | **fixed-in-#189** | Ended actions, with the names and reasons in them, were kept forever |
 | [QUA-13](#qua-13) | low | **fixed-in-#185** | Orders could not be listed by status, which feature 001 required |
 | [QUA-14](#qua-14) | low | **fixed-in-#187** | One seed order named a product that did not match its SKU |
-| [QUA-15](#qua-15) | low | open | The integration test of 100 approvals can fail on a slow machine |
+| [QUA-15](#qua-15) | low | **fixed-in-#189** | The integration test of 100 approvals could fail on a slow machine |
 | [ACC-1](#acc-1) | — | accepted | Domain services are in-memory |
 | [ACC-2](#acc-2) | — | accepted | `NexusOps.Server` and `frontend/` are scaffold |
 
@@ -448,7 +452,9 @@ it carries a response address. In the same drill after the fix, the message was 
 ---
 
 ### SEC-7
-**One identity can spend the whole shared daily token budget.** · `low` · `accepted`
+**One identity could spend the whole shared daily token budget.** · `low` · `fixed-in-#190`
+
+*Fixed in #190 (feature 043, `specs/043-limits-and-operations/`). The entry below describes the defect as it stood at `6e22ddd`.*
 
 *Added in the fifth pass (2026-12-10, against `6e22ddd`), from feature 025's design spike, which
 recommended registering what #164 leaves out.*
@@ -479,6 +485,12 @@ total. The global ceiling stays as the hard cost cap.
 **Accepted (2026-12-23).** Not needed for a demo, because the presenter mints every token, so there is
 nobody else to lock out. The shared limit still caps the cost. **Reopen if** several people share one
 instance.
+
+**Fix (#190).** Each caller has a share of the daily budget, half of it by default (`ChatGuardrails:PerCallerDailyTokenLimit`). It is counted in Redis under a
+digest of the caller, across instances and restarts. A caller who has used it up gets a `429` of their own, and the others go on. The shared limit stays
+above it. Live, before: one caller's chats refused everybody. After: only that caller, and approvals still worked for them.
+
+**Residual risk.** Two callers together can still use up the whole budget. A smaller share helps.
 
 ---
 
@@ -536,7 +548,9 @@ on `127.0.0.1` only. **Reopen if** the broker or any participant runs on another
 ---
 
 ### SEC-10
-**Changing the identity provider gives everyone a new identity.** · `low` · `accepted`
+**Changing the identity provider let people approve their own requests, and no document described the change.** · `low` · `fixed-in-#190`
+
+*Fixed in #190 (feature 043, `specs/043-limits-and-operations/`). The entry below describes the defect as it stood at `fea3b76`.*
 
 *Added in the tenth pass (2026-12-23, against `fea3b76`), from feature 025's checklist (CHK027), which the
 fifth pass named and did not register. Read from the code, not reproduced.*
@@ -561,6 +575,13 @@ from an issuer that is no longer configured. That would not catch a changed `Sub
 
 **Accepted (2026-12-23).** Not needed for a demo, because its one local issuer does not change. **Reopen
 before** an instance that people use moves to another identity provider or subject claim.
+
+**Fix (#190).** The approval gate refuses a requester from another issuer than the approver with `409` (`RequesterFromAnotherProvider`), and the list of pending
+actions says `other_provider`. Such an action can only be rejected. README.md has the procedure ("Changing the identity provider"). Live, before: a
+requester approved their own refund through a second issuer, and it was executed. After: refused.
+
+**Residual risk.** If the issuer stays and only the subject claim changes, the service cannot notice. Then only the procedure protects: empty the list before the
+switch. Open conversations are still lost, and the procedure says so.
 
 ---
 
@@ -609,6 +630,9 @@ dominates (see QUA-3 — the timeout budget must be re-derived if retries are ad
 circuit breaker per downstream service.
 
 **Effort.** Medium — the timeout budget is the harder half.
+
+**Since #190 (feature 043), the timeouts are settings** ([QUA-3](#qua-3)), and a start is refused if a wait is shorter than one run of the steps it contains. The check
+does not count retries. So adding one still means changing the relations.
 
 **Accepted (2026-12-23).** Not needed for a demo, because a brief network failure is unlikely on one
 machine, and a leg that fails is reported, not hidden: an investigation answers `Degraded` and names the
@@ -791,7 +815,9 @@ resets both, and a repeat from before the restart applies again.
 ---
 
 ### REL-6
-**No signal on model-provider reachability.** · `medium` · `accepted`
+**No signal said that the model provider failed.** · `medium` · `fixed-in-#190`
+
+*Fixed in #190 (feature 043, `specs/043-limits-and-operations/`). The entry below describes the defect as it stood at `890bdd1`.*
 
 `NexusOps.AgentHost/Program.cs` calls a bare `MapDefaultEndpoints()`. AgentHost's readiness is
 therefore the `self` check alone. Nothing anywhere health-checks Azure AI Foundry reachability.
@@ -843,6 +869,13 @@ failure. So "nothing says why" above holds for the health check and the log, but
 *Update (2026-12-24, against `890bdd1`):* feature 037 met this for real. The deployed model refused every chat with a `400`, and the log
 showed only `session.created`. The gap is unchanged. A log line needs the kind of failure and the HTTP status, but not the provider's
 message, which can quote the prompt.
+
+**Fix (#190).** Every failed call to the model is logged once (`chat.model_failed`) and counted by one of six kinds, with the status code and never the provider's text.
+`/health` answers `degraded`, still with `200`, until a call succeeds or 5 minutes have passed. It learns this from real chats only and never calls the
+provider. One call ends after 45 s (`AzureAI:CallTimeoutSeconds`), because a silent model held a chat for up to 400 s. Live, before: nine ways
+to fail left nothing in the log. After: one line each. README.md says what to do about each kind.
+
+**Residual risk.** After a start, or without chats, the health says `healthy` without knowing.
 
 ---
 
@@ -899,6 +932,9 @@ while a second deployment costs money and needs its own evaluation baseline ([QU
 actions can still be approved or rejected during an outage. **Reopen if** the chat needs an availability
 target.
 
+*Update (2026-12-24, against `74e0949`):* #190 reports a failing provider ([REL-6](#rel-6)) and ends one call after 45 s, the SDK's retries included. There is still no
+second deployment and no circuit breaker.
+
 ---
 
 ### REL-8 **Approval and tool calls block an HTTP request on a saga round-trip — deliberate,
@@ -933,8 +969,8 @@ pending. A request pending for three days blocks for the same time as one approv
 - A connection is held for up to the timeout (25s worst case on `/approve`).
 - A timeout leaves the outcome ambiguous, so the wording of each timeout response must be exact.
   [REL-9](#rel-9) shows it once was not.
-- The budget is enforced only by comments (see [QUA-3](#qua-3)); changing one leg silently invalidates
-  the outer figure.
+- The budget was enforced only by comments; changing one leg silently invalidated the outer figure. Since #190 the waits are settings, and
+  the start checks them ([QUA-3](#qua-3)).
 
 **Reopen if** [REL-1](#rel-1)'s retries or extra legs push the worst case past what a request can
 reasonably hold, or volume testing shows connection pressure. Reopening means answering Decision 3's
@@ -1207,7 +1243,9 @@ differently.
 ---
 
 ### REL-15
-**An investigation has no time limit, is never deleted, and logs no progress.** · `low` · `accepted`
+**An investigation had no time limit, was never deleted, and logged no progress.** · `low` · `fixed-in-#189`
+
+*Fixed in #189 (feature 041, `specs/041-investigation-lifecycle/`). The entry below describes the defect as it stood at `fea3b76`.*
 
 *Added in the tenth pass (2026-12-23, against `fea3b76`), from feature 005's checklist (CHK016) and the code
 around it. Read from the code, not reproduced.*
@@ -1236,6 +1274,14 @@ retention time, decided together with QUA-12.
 **Accepted (2026-12-23).** Not needed for a demo, because investigations only read made-up data, and the
 presenter can repeat one that fails. **Reopen if** real orders are investigated, or somebody has to operate the
 system without watching it.
+
+**Fix (#189).** A periodic check ends an investigation 60 s after its start, or after the orchestrator's start if that is later. Each source
+that has not reported counts as timed out, and the usual rules decide: `Failed` only if the order is missing, otherwise `Degraded`. So the
+record says what is really missing, unlike the proposal above. The log has a line for the start and one for the end, with the completeness, the missing
+sources, the duration and the cause. Ended investigations are deleted after 7 days. Live, on the same data before and after: an investigation
+whose report was lost stayed open, and ended 60 s after the first start of the new version.
+
+**Residual risk.** If two events meet, the end can be logged twice. The record is right.
 
 ---
 
@@ -1322,7 +1368,9 @@ tokens are counted for a whole run only. **Reopen if** the model changes, or two
 ---
 
 ### QUA-3
-**Nine hardcoded timeouts, none configurable.** · `low` · `accepted`
+**Nine timeouts were hardcoded, and none was configurable.** · `low` · `fixed-in-#190`
+
+*Fixed in #190 (feature 043, `specs/043-limits-and-operations/`). The entry below describes the defect as it stood at `b6571b7`.*
 
 | Value | Location |
 |---|---|
@@ -1354,6 +1402,12 @@ in feature 030's live run, an approval that executed took 0.47 s against its 25 
 a one-line edit and a rebuild. There are still nine; the approve and reject limits moved to
 `AgentHost/Messaging/AgentHostBus.cs` in #166. **Reopen if** [REL-1](#rel-1)'s retries are added, or the
 services run on separate machines.
+
+**Fix (#190).** The services had eight by then, because #179 added the wait for the list. All eight are settings now (`StepTimeouts` and `RequestTimeouts`), with today's values as
+defaults. Each service checks at its start that a wait is longer than the steps it contains, and otherwise refuses to start and names both keys. The
+evaluation's wait for one chat is an option (`--chat-timeout`). Its 3 s test whether the service answers stays fixed, because nobody needs to change it.
+
+**Residual risk.** In production, both services need the same `StepTimeouts`, and neither can see the other's.
 
 ---
 
@@ -1550,8 +1604,9 @@ needed for a demo, because the demo shows one domain. **Reopen if** work on a se
 ---
 
 ### QUA-8
-**The first daily-tally write after startup can time out, logging a spurious degraded/recovered
-pair.** · `low` · `accepted`
+**The first daily-tally write after startup could log a false warning, and a stop lost the last counts.** · `low` · `fixed-in-#190`
+
+*Fixed in #190 (feature 043, `specs/043-limits-and-operations/`). The entry below describes the defect as it stood at `890bdd1`.*
 
 *Added in the fourth pass (2026-12-08, against `0735100`), from #155's live verification
 (`specs/018-chat-cost-guardrails/summary.md`).*
@@ -1588,6 +1643,15 @@ nothing alerts on it, and the next write carries any usage it missed. **Reopen i
 *Update (2026-12-24):* another weakness of the same tally was seen once. After the local Redis was stopped and started, the day's count read
 about 698,000 instead of 715,000, so the last writes were gone and the daily limit would have allowed that much more. The cause was not
 looked into.
+
+**Fix (#190).** Both weaknesses are fixed:
+- *the false warning:* AgentHost connects to Redis in the background and makes the first write before the first chat. It warns only if that fails for 5 s after the
+  connection attempt. The warning could not be reproduced live in either version, so an offline test with a slow first write covers it;
+- *the lost counts:* Redis never gets the stop signal, is killed after 10 s, and saved only once a minute. The AppHost now asks for a snapshot one second
+  after a change, and a running instance puts its counts back if Redis has lost them. Live, before: three stops cut the count from about 3,600
+  to 596. After: exactly the same, three times out of three.
+
+**Residual risk.** A sudden end of Redis loses about the last second. In production, Redis needs persistence of its own; README.md says how.
 
 ---
 
@@ -1704,7 +1768,9 @@ so README.md says to put nothing confidential in it.
 ---
 
 ### QUA-12
-**Ended actions, with the names and reasons in them, are kept forever.** · `low` · `accepted`
+**Ended actions, with the names and reasons in them, were kept forever.** · `low` · `fixed-in-#189`
+
+*Fixed in #189 (feature 041, `specs/041-investigation-lifecycle/`). The entry below describes the defect as it stood at `2868046`.*
 
 *Added in the eighth pass (2026-12-23, against `2868046`), from feature 032's operations checklist
 (CHK028).*
@@ -1726,6 +1792,15 @@ reference answers `NotFound` instead of `AlreadyDecided`.
 
 **Accepted (2026-12-23).** Not needed for a demo, because its callers and orders are made up, so no real
 person's data is kept. **Reopen if** real people use the system.
+
+**Fix (#189).** The maintainer chose to clear and not to delete. 30 days after an action's end, the six identity columns and both reasons are emptied, and
+the rest stays, so a later decision still gets the same answer. An action that ended `RequiresReconciliation` keeps everything until an operator notes, with
+a command in README.md, that it is reconciled, and then for 30 days more. The time can be changed. 100,000 old actions were cleaned live in about 7 s
+without slowing a request.
+
+**Residual risk.** The table still grows, because the rows stay. Removed data cannot be brought back, and the first start of an upgrade removes it. Backups,
+notification-service's log, kept notifications and `_error` queues can still hold names or reasons; README.md names them. Without the note,
+an action that needs reconciliation keeps its data forever.
 
 ---
 
@@ -1784,7 +1859,9 @@ compares the name and price of every seed order line with the product and invent
 ---
 
 ### QUA-15
-**The integration test of 100 approvals can fail on a slow machine.** · `low` · `open`
+**The integration test of 100 approvals could fail on a slow machine.** · `low` · `fixed-in-#189`
+
+*Fixed in #189 (feature 041, `specs/041-investigation-lifecycle/`). The entry below describes the defect as it stood at `d0310bd`.*
 
 *Added in the twelfth pass (2026-12-24, against `d0310bd`). It happened once during feature 039.*
 
@@ -1801,6 +1878,12 @@ uses the real message bus.
 them, and keep the present spread for the rest. Do not drop the condition, because it shows that the race took place.
 
 **Effort.** Very small.
+
+**Fix (#189).** 10 approvals now go out 15 s before their deadline and 5 go out 3 s after it. The other 85 keep the spread, and every other check is as strict as
+before. It passed 10 of 10 times, 5 of them with all processors busy. Under that load only 8 to 18 of the 85 were in time, against 40 on a quiet
+machine, which supports the load as the cause.
+
+**Residual risk.** A machine that is more than several seconds slow can still fail it.
 
 ---
 
@@ -2071,3 +2154,17 @@ re-verified.
 
 This pass also registers [QUA-15](#qua-15) (`low`, a test that can fail on a slow machine), which is `open`, and notes the result beside
 feature 006's T082 and feature 028's CHK015 and CHK017, where REL-13 and REL-14 came from. Nothing else was re-verified.
+
+**Thirteenth pass (2026-12-24, against `0817813`).** The third of the four features, feature 041, merged as #189. So [REL-15](#rel-15) and
+[QUA-12](#qua-12) move from `accepted` to `fixed-in-#189`, and [QUA-15](#qua-15) from `open`. Their bodies still describe the defects as they
+stood. The result is noted beside feature 005's CHK016 and feature 032's CHK028, where REL-15 and QUA-12 came from. No entry is `open`. Nothing
+else was re-verified.
+
+**Fourteenth pass (2026-12-24, against `74e0949`).** The last of the four features, feature 043, merged as #190. So [SEC-7](#sec-7), [SEC-10](#sec-10),
+[REL-6](#rel-6), [QUA-3](#qua-3) and [QUA-8](#qua-8) move from `accepted` to `fixed-in-#190`. Their bodies still describe the defects as they stood.
+
+This pass also notes #190 in [REL-1](#rel-1), [REL-7](#rel-7) and [REL-8](#rel-8), and beside feature 025's CHK027, where SEC-10 came from.
+
+That completes the plan of the eleventh pass: of its fifteen entries, fourteen are fixed, and [QUA-2](#qua-2) in part. Of the 42 entries, 32 are fixed and ten
+stay accepted: [SEC-8](#sec-8), [SEC-9](#sec-9), [REL-1](#rel-1), [REL-7](#rel-7), [REL-8](#rel-8), [QUA-2](#qua-2), [QUA-4](#qua-4), [QUA-7](#qua-7), [ACC-1](#acc-1) and
+[ACC-2](#acc-2). No entry is `open`. Nothing else was re-verified.
