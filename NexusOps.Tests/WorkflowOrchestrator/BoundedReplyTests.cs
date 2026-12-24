@@ -9,6 +9,7 @@ using NexusOps.Contracts.Messages;
 using NexusOps.Tests.AgentHost.ChatGuardrails;
 using NexusOps.WorkflowOrchestrator.Messaging;
 using NexusOps.WorkflowOrchestrator.OrderAction;
+using NexusOps.WorkflowOrchestrator.OrderInvestigation;
 using OA = NexusOps.WorkflowOrchestrator.OrderAction;
 using OI = NexusOps.WorkflowOrchestrator.OrderInvestigation;
 
@@ -156,6 +157,7 @@ public sealed class BoundedReplyTests
                 .AddBusReplies(configuration)
                 .AddOrderActionMetrics()
                 .AddOrderActionLifecycle(configuration)
+                .AddOrderInvestigationLifecycle(configuration)
                 .AddMassTransitTestHarness(x =>
                 {
                     // One message at a time per saga endpoint: a reply that pinned its consumer

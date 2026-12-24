@@ -74,6 +74,7 @@ public static class BusDeclaration
         new(typeof(OrderFindingReported), TrustClass.Internal, BusParticipant.WorkflowOrchestrator, RouteKind.Publish, [OrchInvestigationSaga]),
         new(typeof(InventoryFindingReported), TrustClass.Internal, BusParticipant.WorkflowOrchestrator, RouteKind.Publish, [OrchInvestigationSaga]),
         new(typeof(ProductFindingReported), TrustClass.Internal, BusParticipant.WorkflowOrchestrator, RouteKind.Publish, [OrchInvestigationSaga]),
+        new(typeof(OrderInvestigationOverdue), TrustClass.Internal, BusParticipant.WorkflowOrchestrator, RouteKind.Publish, [OrchInvestigationSaga]),
     ];
 
     /// <summary>

@@ -10,7 +10,8 @@ namespace NexusOps.Tests.WorkflowOrchestrator;
 
 /// <summary>
 /// Feature 032 (FR-011, FR-028): the <c>OrderAction</c> section's defaults and ranges, and that a bad
-/// value stops the host naming the key and not repeating the value.
+/// value stops the host naming the key and not repeating the value. Feature 041 (FR-022) adds the
+/// retention time and the clean-up's interval.
 /// </summary>
 public class OrderActionLifecycleOptionsValidationTests
 {
@@ -38,6 +39,8 @@ public class OrderActionLifecycleOptionsValidationTests
         Assert.Equal(120, options.ExecutionTimeoutSeconds);
         Assert.Equal(30, options.ValidationTimeoutSeconds);
         Assert.Equal(15, options.SweepIntervalSeconds);
+        Assert.Equal(30, options.RetentionDays);
+        Assert.Equal(3600, options.CleanupIntervalSeconds);
         Assert.True(Validator.Validate(null, options).Succeeded);
     }
 
@@ -52,6 +55,8 @@ public class OrderActionLifecycleOptionsValidationTests
         Assert.Equal(120, options.ExecutionTimeoutSeconds);
         Assert.Equal(30, options.ValidationTimeoutSeconds);
         Assert.Equal(15, options.SweepIntervalSeconds);
+        Assert.Equal(30, options.RetentionDays);
+        Assert.Equal(3600, options.CleanupIntervalSeconds);
         await host.StopAsync();
     }
 
@@ -61,6 +66,8 @@ public class OrderActionLifecycleOptionsValidationTests
         { nameof(OrderActionLifecycleOptions.ExecutionTimeoutSeconds), 30, 3600 },
         { nameof(OrderActionLifecycleOptions.ValidationTimeoutSeconds), 15, 600 },
         { nameof(OrderActionLifecycleOptions.SweepIntervalSeconds), 1, 30 },
+        { nameof(OrderActionLifecycleOptions.RetentionDays), 1, 3650 },
+        { nameof(OrderActionLifecycleOptions.CleanupIntervalSeconds), 1, 3600 },
     };
 
     private static OrderActionLifecycleOptions With(string key, int value)
@@ -95,28 +102,33 @@ public class OrderActionLifecycleOptionsValidationTests
     }
 
     [Fact]
-    public void FourBadKeys_GiveFourFailures()
+    public void SixBadKeys_GiveSixFailures()
     {
         var result = Validator.Validate(null, new OrderActionLifecycleOptions
         {
             ApprovalWindowMinutes = 0,
             ExecutionTimeoutSeconds = 1,
             ValidationTimeoutSeconds = 9999,
-            SweepIntervalSeconds = 31
+            SweepIntervalSeconds = 31,
+            RetentionDays = 0,
+            CleanupIntervalSeconds = 3601
         });
 
-        Assert.Equal(4, result.Failures!.Count());
+        Assert.Equal(6, result.Failures!.Count());
         Assert.Contains("OrderAction:SweepIntervalSeconds must be between 1 and 30.", result.Failures!);
     }
 
-    [Fact]
-    public async Task AValueThatIsNotAWholeNumber_StopsTheHost_NamingTheKey()
+    [Theory]
+    [InlineData("SweepIntervalSeconds")]
+    [InlineData("RetentionDays")]
+    [InlineData("CleanupIntervalSeconds")]
+    public async Task AValueThatIsNotAWholeNumber_StopsTheHost_NamingTheKey(string key)
     {
-        using var host = BuildHost(($"{Section}:SweepIntervalSeconds", "soon"));
+        using var host = BuildHost(($"{Section}:{key}", "soon"));
 
         var ex = await Assert.ThrowsAnyAsync<Exception>(() => host.StartAsync());
 
-        Assert.Contains($"{Section}:SweepIntervalSeconds", ex.ToString());
+        Assert.Contains($"{Section}:{key}", ex.ToString());
     }
 
     [Fact]

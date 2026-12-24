@@ -30,7 +30,7 @@ public static class WorkflowOrchestratorBus
     {
         services.AddMassTransit(x =>
         {
-            x.AddOrderInvestigationSaga();
+            x.AddOrderInvestigationSaga(configuration);
             x.AddOrderActionSaga(configuration);
 
             // Reaches the endpoints ConfigureEndpoints creates, not the two manual ones below.

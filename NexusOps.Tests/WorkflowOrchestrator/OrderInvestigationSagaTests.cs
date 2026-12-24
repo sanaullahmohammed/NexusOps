@@ -5,6 +5,7 @@ using Microsoft.Extensions.DependencyInjection;
 using NexusOps.Contracts.Dtos;
 using NexusOps.Contracts.Messages;
 using NexusOps.WorkflowOrchestrator.Messaging;
+using NexusOps.WorkflowOrchestrator.OrderInvestigation;
 using OI = NexusOps.WorkflowOrchestrator.OrderInvestigation;
 
 namespace NexusOps.Tests.WorkflowOrchestrator;
@@ -31,6 +32,7 @@ public sealed class OrderInvestigationSagaTests : IAsyncDisposable
     {
         _provider = new ServiceCollection()
             .AddBusReplies(new ConfigurationBuilder().Build())
+            .AddOrderInvestigationLifecycle(new ConfigurationBuilder().Build())
             .AddMassTransitTestHarness(x =>
             {
                 x.AddSagaStateMachine<OI.OrderInvestigationSaga, OI.OrderInvestigationSagaState>()

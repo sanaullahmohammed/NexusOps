@@ -372,6 +372,8 @@ public sealed class OrderActionSaga : MassTransitStateMachine<OrderActionSagaSta
         saga.ExecutionOutcome = context.Message.Outcome;
         saga.ExecutionDetail = context.Message.Detail;
         saga.ReconciliationReason = context.Message.ReconciliationReason;
+        // A note that somebody reconciled the action belonged to the outcome this one replaces (feature 041, FR-018).
+        saga.ReconciledAt = null;
         saga.PriorStatus = context.Message.PriorStatus;
         saga.CompletedAt = _clock.GetUtcNow();
 

@@ -216,6 +216,16 @@ public sealed class ApprovalLifecycleTests(WorkflowOrchestratorFixture fixture, 
         var offsetSpread = TimeSpan.FromMilliseconds(1000);
         var deadlineSpacing = TimeSpan.FromMilliseconds(20);
 
+        // Feature 041 (research D8): 85 approvals race their deadline closely, as described below. On a slow
+        // machine they can all fall on one side of it, so 10 more go out long before their deadline and 5 long
+        // after it. These 15 have only one right end, whatever the machine does within several seconds.
+        var earlyMargin = TimeSpan.FromSeconds(15);
+        var lateMargin = TimeSpan.FromSeconds(3);
+        static bool IsEarly(int index) => index % 10 == 0;
+        static bool IsLate(int index) => index % 20 == 5;
+        var close = Enumerable.Range(0, count).Where(index => !IsEarly(index) && !IsLate(index)).ToArray();
+        Assert.Equal((10, 5, 85), (Enumerable.Range(0, count).Count(IsEarly), Enumerable.Range(0, count).Count(IsLate), close.Length));
+
         var tap = await fixture.GetNotificationTapAsync();
         var refusalsBefore = await RefusalCountAsync();
         await using var orchestrator = await OrchestratorTestBus.StartAsync(
@@ -264,9 +274,9 @@ public sealed class ApprovalLifecycleTests(WorkflowOrchestratorFixture fixture, 
             await Task.Delay(200);
         }
 
-        // One statement gives the 100 actions deadlines 20 ms apart, beginning a few seconds from now.
+        // One statement gives the 100 actions deadlines 20 ms apart, beginning a few seconds from now; the early ones' are later.
         var first = DateTimeOffset.UtcNow.AddSeconds(6);
-        var deadlines = Enumerable.Range(0, count).Select(index => first + index * deadlineSpacing).ToArray();
+        var deadlines = Enumerable.Range(0, count).Select(index => first + index * deadlineSpacing + (IsEarly(index) ? earlyMargin : TimeSpan.Zero)).ToArray();
         await fixture.ExecuteSqlAsync(
             $"""
             UPDATE {RowTable} AS s SET "ApprovalExpiresAt" = d.due
@@ -277,16 +287,22 @@ public sealed class ApprovalLifecycleTests(WorkflowOrchestratorFixture fixture, 
             new NpgsqlParameter("ids", NpgsqlDbType.Array | NpgsqlDbType.Uuid) { Value = references },
             new NpgsqlParameter("dues", NpgsqlDbType.Array | NpgsqlDbType.TimestampTz) { Value = deadlines.Select(d => d.UtcDateTime).ToArray() });
 
-        // The approval of each action goes out between 500 ms before its deadline and 500 ms after it. The 100
-        // offsets are evenly spaced, and dealt out in a mixed order from a fixed seed.
-        var offsets = Enumerable.Range(0, count)
-            .Select(step => TimeSpan.FromMilliseconds(-offsetSpread.TotalMilliseconds / 2 + step * offsetSpread.TotalMilliseconds / (count - 1)))
+        // The approval of each close action goes out between 500 ms before its deadline and 500 ms after it. The
+        // 85 offsets are evenly spaced, and dealt out in a mixed order from a fixed seed.
+        var dealt = close
+            .Select((_, step) => TimeSpan.FromMilliseconds(-offsetSpread.TotalMilliseconds / 2 + step * offsetSpread.TotalMilliseconds / (close.Length - 1)))
             .ToArray();
         var random = new Random(32);
-        for (var i = count - 1; i > 0; i--)
+        for (var i = dealt.Length - 1; i > 0; i--)
         {
             var j = random.Next(i + 1);
-            (offsets[i], offsets[j]) = (offsets[j], offsets[i]);
+            (dealt[i], dealt[j]) = (dealt[j], dealt[i]);
+        }
+
+        var offsets = Enumerable.Range(0, count).Select(index => IsEarly(index) ? -earlyMargin : lateMargin).ToArray();
+        for (var i = 0; i < close.Length; i++)
+        {
+            offsets[close[i]] = dealt[i];
         }
 
         // Two events per action: bob's approval around the deadline, and an overdue message exactly at it, which
@@ -359,6 +375,7 @@ public sealed class ApprovalLifecycleTests(WorkflowOrchestratorFixture fixture, 
 
         var approved = 0;
         var expired = 0;
+        var closeApproved = 0;
         var problems = new List<string>();
         for (var index = 0; index < count; index++)
         {
@@ -377,10 +394,20 @@ public sealed class ApprovalLifecycleTests(WorkflowOrchestratorFixture fixture, 
                 continue;
             }
 
+            if ((IsEarly(index) && answer.Result.DecisionStatus != OrderActionDecisionOutcome.Approved)
+                || (IsLate(index) && answer.Result.DecisionStatus != OrderActionDecisionOutcome.Expired))
+            {
+                problems.Add(
+                    $"#{index}: its approval was planned {offsets[index].TotalSeconds:+0;-0} s from its deadline, but the answer was "
+                    + $"{answer.Result.DecisionStatus} (the slowest event went out {latest.TotalMilliseconds:0} ms late)");
+                continue;
+            }
+
             switch (answer.Result.DecisionStatus)
             {
                 case OrderActionDecisionOutcome.Approved:
                     approved++;
+                    closeApproved += IsEarly(index) ? 0 : 1;
                     if (answer.Result.ExecutionOutcome != OrderActionExecutionOutcome.Failed
                         || row.CurrentState != "Failed"
                         || row.DecidedBySubject != Bob.Subject
@@ -419,7 +446,7 @@ public sealed class ApprovalLifecycleTests(WorkflowOrchestratorFixture fixture, 
             }
         }
 
-        output.WriteLine($"Approved before the deadline: {approved}. Expired first: {expired}.");
+        output.WriteLine($"Approved before the deadline: {approved}. Expired first: {expired}. Of the {close.Length} close ones, {closeApproved} were approved.");
         Assert.True(problems.Count == 0, $"{problems.Count} of {count} actions ended inconsistently:{Environment.NewLine}{string.Join(Environment.NewLine, problems.Take(10))}");
         Assert.True(
             approved > 0 && expired > 0,

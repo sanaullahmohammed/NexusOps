@@ -31,6 +31,11 @@ public static class ServiceCollectionExtensions
         services.AddScoped<IOrderActionReader, OrderActionReader>();
         services.AddHostedService<OrderActionDeadlineSweep>();
 
+        // The clean-up of ended actions (feature 041), a service of its own, so that it can neither delay
+        // nor stop the check of the deadlines.
+        services.AddScoped<IOrderActionRetentionStore, OrderActionRetentionStore>();
+        services.AddHostedService<OrderActionCleanup>();
+
         configurator.AddSagaStateMachine<OrderActionSaga, OrderActionSagaState>()
             .EntityFrameworkRepository(r =>
             {

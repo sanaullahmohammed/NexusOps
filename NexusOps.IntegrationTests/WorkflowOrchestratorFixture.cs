@@ -94,6 +94,9 @@ public sealed class WorkflowOrchestratorFixture : IAsyncLifetime
     /// </summary>
     public const int ExecutionTimeoutSeconds = 30;
 
+    /// <summary>How often the orchestrator under test looks for old records (feature 041). The retention times are the defaults, 30 and 7 days, so no other test's records are ever old enough.</summary>
+    public const int CleanupIntervalSeconds = 2;
+
     private DistributedApplication _app = null!;
     private IHost _busHost = null!;
 
@@ -141,7 +144,8 @@ public sealed class WorkflowOrchestratorFixture : IAsyncLifetime
         "ExecutionDetail", "CompletedAt"
         """;
 
-    private async Task<NpgsqlConnection> OpenWorkflowDatabaseAsync()
+    /// <summary>A connection to the orchestrator's database, for a test that needs a transaction or a statement of its own.</summary>
+    public async Task<NpgsqlConnection> OpenWorkflowDatabaseAsync()
     {
         var connectionString = await _app.GetConnectionStringAsync("workfloworchestrator")
             ?? throw new InvalidOperationException("The workfloworchestrator connection string is unavailable.");
@@ -381,7 +385,12 @@ public sealed class WorkflowOrchestratorFixture : IAsyncLifetime
             // on the very resource the AppHost declared).
             appHost.CreateResourceBuilder<ProjectResource>("workflow-orchestrator")
                 .WithEnvironment("OrderAction__SweepIntervalSeconds", SweepIntervalSeconds.ToString(System.Globalization.CultureInfo.InvariantCulture))
-                .WithEnvironment("OrderAction__ExecutionTimeoutSeconds", ExecutionTimeoutSeconds.ToString(System.Globalization.CultureInfo.InvariantCulture));
+                .WithEnvironment("OrderAction__ExecutionTimeoutSeconds", ExecutionTimeoutSeconds.ToString(System.Globalization.CultureInfo.InvariantCulture))
+                // Feature 041: the smallest limit of an investigation, checked every second, and both clean-ups every 2 s.
+                .WithEnvironment("OrderInvestigation__SweepIntervalSeconds", "1")
+                .WithEnvironment("OrderInvestigation__TimeLimitSeconds", "30")
+                .WithEnvironment("OrderInvestigation__CleanupIntervalSeconds", CleanupIntervalSeconds.ToString(System.Globalization.CultureInfo.InvariantCulture))
+                .WithEnvironment("OrderAction__CleanupIntervalSeconds", CleanupIntervalSeconds.ToString(System.Globalization.CultureInfo.InvariantCulture));
 
             _app = await appHost.BuildAsync();
             await _app.StartAsync();

@@ -83,6 +83,21 @@ public sealed class OrderActionSagaState : SagaStateMachineInstance
     public DateTimeOffset? DecidedAt { get; set; }
     public DateTimeOffset? CompletedAt { get; set; }
 
+    /// <summary>
+    /// When an operator noted, with the command in README.md, that they had checked a
+    /// <see cref="OrderActionExecutionOutcome.RequiresReconciliation"/> outcome and set it right (feature
+    /// 041). The saga never writes it, except that a late result that replaces the outcome clears it. A
+    /// note that is older than <see cref="CompletedAt"/> belongs to an earlier outcome and does not count.
+    /// </summary>
+    public DateTimeOffset? ReconciledAt { get; set; }
+
+    /// <summary>
+    /// When the clean-up removed the personal data of this ended action: the requester's and the decider's
+    /// three columns each, <see cref="Reason"/> and <see cref="RejectionReason"/> (feature 041). With no
+    /// requester, a time here means "removed then", and null means "never known".
+    /// </summary>
+    public DateTimeOffset? PersonalDataRemovedAt { get; set; }
+
     /// <summary>EF Core optimistic concurrency token; Npgsql maps a <c>uint</c> row-version property onto the <c>xmin</c> system column.</summary>
     public uint RowVersion { get; set; }
 }

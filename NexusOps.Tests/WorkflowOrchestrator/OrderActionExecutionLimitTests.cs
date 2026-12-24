@@ -255,6 +255,38 @@ public sealed class OrderActionExecutionLimitTests
         Assert.False(h.AnyFaultPublished);
     }
 
+    [Theory]
+    [MemberData(nameof(LateResults))]
+    public async Task ALateRealResult_ClearsTheReconciliationNote(OrderActionExecutionOutcome arriving, string? reason)
+    {
+        // Feature 041 (FR-018): the note belonged to the outcome that the late result replaces.
+        await using var h = await OrderActionLifecycleHarness.StartAsync();
+        var (id, _) = await EndUnconfirmedAsync(h, OrderActionType.Cancellation);
+        h.Row(id).ReconciledAt = h.Clock.GetUtcNow();
+        h.Clock.Advance(TimeSpan.FromSeconds(40));
+
+        await h.CompleteAsync(id, arriving, "The real answer.", reason, priorStatus: "Shipped");
+
+        Assert.Equal(arriving, h.Row(id).ExecutionOutcome);
+        Assert.Null(h.Row(id).ReconciledAt);
+    }
+
+    [Fact]
+    public async Task AResultThatIsIgnored_LeavesTheReconciliationNote()
+    {
+        await using var h = await OrderActionLifecycleHarness.StartAsync();
+        var (id, _) = await EndUnconfirmedAsync(h, OrderActionType.Cancellation);
+        await h.CompleteAsync(id, OrderActionExecutionOutcome.RequiresReconciliation, "The first real answer.", ReconciliationReasons.RestockUnconfirmed);
+        h.Clock.Advance(TimeSpan.FromHours(1));
+        var noted = h.Clock.GetUtcNow();
+        h.Row(id).ReconciledAt = noted;
+
+        await h.CompleteAsync(id, OrderActionExecutionOutcome.Executed, "A second answer.");
+
+        Assert.Single(h.Log("order_action.completion_ignored"));
+        Assert.Equal(noted, h.Row(id).ReconciledAt);
+    }
+
     [Fact]
     public async Task AfterAnExecutedCorrection_ALaterDecisionGetsAlreadyDecidedWithTheRealOutcome()
     {
