@@ -3,8 +3,14 @@ using NexusOps.Contracts.Bus;
 
 var builder = DistributedApplication.CreateBuilder(args);
 
+// A snapshot one second after a change, in place of the 60 s that WithDataVolume sets (feature 043 D3). The
+// signal to stop never reaches Redis here: the container's first process is a shell, so Docker ends it by force
+// after 10 s, and what was not saved is lost. Two warnings:
+//  - never switch on the append-only file with an argument. Redis then starts EMPTY over an existing volume;
+//  - this line has to come after WithDataVolume, which sets its own interval.
 var redis = builder.AddRedis("redis")
-    .WithDataVolume();
+    .WithDataVolume()
+    .WithPersistence(TimeSpan.FromSeconds(1), 1);
 
 var rabbitmq = builder.AddRabbitMQ("rabbitmq")
     .WithManagementPlugin()

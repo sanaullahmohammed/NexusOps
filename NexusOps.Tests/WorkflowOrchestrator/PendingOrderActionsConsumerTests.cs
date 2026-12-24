@@ -223,16 +223,24 @@ public class PendingOrderActionsConsumerTests
         Assert.Equal("own_request", item.CannotApprove);
     }
 
-    [Fact]
-    public async Task TheSameSubjectFromAnotherIssuer_CanApprove()
+    /// <summary>Feature 043 FR-022: the list says the same as the gate, which refuses both.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ARequestFromAnotherIssuer_IsOtherProvider_AndTheListNamesNoIssuer(bool sameSubject)
     {
         await using var rig = await StartAsync();
         rig.Store.Rows.Add(Waiting(Start - TimeSpan.FromMinutes(1)));
-        var otherIssuer = Requester with { Issuer = "https://other-issuer.example" };
+        var otherIssuer = (sameSubject ? Requester : OtherCaller) with { Issuer = "https://other-issuer.example" };
 
-        var item = Assert.Single((await rig.ListAsync(otherIssuer)).Items);
+        var list = await rig.ListAsync(otherIssuer);
 
-        Assert.Null(item.CannotApprove);
+        var item = Assert.Single(list.Items);
+        Assert.Equal(CannotApproveReasons.OtherProvider, item.CannotApprove);
+        Assert.Equal("other_provider", item.CannotApprove);
+        var text = System.Text.Json.JsonSerializer.Serialize(list);
+        Assert.DoesNotContain(Requester.Issuer, text);
+        Assert.DoesNotContain("other-issuer", text);
     }
 
     [Fact]

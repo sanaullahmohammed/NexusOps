@@ -34,6 +34,7 @@ public class UsageAccountingTests
         await Create(agent).SendAsync("hello", null, TestCallers.Alice);
 
         Assert.Equal([125L], _budget.Charges);
+        Assert.Equal([SessionOwner.For(TestCallers.Alice)], _budget.ChargedTo);
     }
 
     [Fact]

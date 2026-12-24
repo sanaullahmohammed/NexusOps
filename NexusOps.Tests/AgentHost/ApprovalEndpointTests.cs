@@ -134,9 +134,28 @@ public sealed class ApprovalEndpointTests
         Assert.Equal(id.ToString(), problem.GetProperty("approvalReference").GetString());
     }
 
+    [Fact]
+    public async Task RequesterFromAnotherProvider_Answers409_WithTheContractsProblemDetails()
+    {
+        await using var host = await ApprovalTestHost.StartAsync(approve: m => Result(m.ApprovalReference, OrderActionDecisionOutcome.RequesterFromAnotherProvider));
+        var id = Guid.NewGuid();
+
+        var response = await host.PostAsync("approve", id, BobToken);
+
+        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+        var problem = await response.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal("https://tools.ietf.org/html/rfc9110#section-15.5.10", problem.GetProperty("type").GetString());
+        Assert.Equal("This action was requested under another identity provider.", problem.GetProperty("title").GetString());
+        Assert.Equal(409, problem.GetProperty("status").GetInt32());
+        Assert.Equal("It cannot be shown that the requester is somebody else, so it cannot be approved. It is still pending. Reject it, and request it again.", problem.GetProperty("detail").GetString());
+        Assert.Equal("RequesterFromAnotherProvider", problem.GetProperty("outcome").GetString());
+        Assert.Equal(id.ToString(), problem.GetProperty("approvalReference").GetString());
+    }
+
     [Theory]
     [InlineData(OrderActionDecisionOutcome.SelfApprovalRefused)]
     [InlineData(OrderActionDecisionOutcome.RequesterUnknown)]
+    [InlineData(OrderActionDecisionOutcome.RequesterFromAnotherProvider)]
     public async Task EachRefusal_LogsApprovalRefused_WithTheCallerTokenAndNoName(OrderActionDecisionOutcome outcome)
     {
         var logs = new CapturingLoggerProvider();

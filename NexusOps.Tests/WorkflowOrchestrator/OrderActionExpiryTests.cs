@@ -182,6 +182,19 @@ public sealed class OrderActionExpiryTests
         Assert.Equal(nameof(OA.OrderActionSaga.Expired), h.Row(id).CurrentState);
     }
 
+    [Fact]
+    public async Task AnApprovalFromAnotherProvider_AfterTheDeadline_IsExpired_NotRefused()
+    {
+        await using var h = await OrderActionLifecycleHarness.StartAsync();
+        var id = await h.AwaitingApprovalAsync(OrderActionType.Refund, TestCallers.Alice);
+
+        h.Clock.Advance(Window);
+        var answer = await h.ApproveAsync(id, TestCallers.Alice with { Issuer = "another-issuer" });
+
+        Assert.Equal(OrderActionDecisionOutcome.Expired, answer.DecisionStatus);
+        Assert.Equal(nameof(OA.OrderActionSaga.Expired), h.Row(id).CurrentState);
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]

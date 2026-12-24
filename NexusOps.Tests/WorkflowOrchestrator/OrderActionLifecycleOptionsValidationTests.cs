@@ -1,3 +1,4 @@
+using NexusOps.Contracts.Configuration;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -17,7 +18,7 @@ public class OrderActionLifecycleOptionsValidationTests
 {
     private const string Section = "OrderAction";
 
-    private static readonly OrderActionLifecycleOptionsValidator Validator = new();
+    private static readonly OrderActionLifecycleOptionsValidator Validator = new(Options.Create(new StepTimeoutOptions()));
 
     private static IHost BuildHost(params (string Key, string Value)[] settings)
     {
@@ -134,7 +135,7 @@ public class OrderActionLifecycleOptionsValidationTests
     [Fact]
     public void TheSmallestExecutionLimit_IsAboveWhatApproveWaits()
     {
-        Assert.True(OrderActionLifecycleOptions.MinExecutionTimeoutSeconds > AgentHostBus.ApproveTimeout.TotalSeconds);
+        Assert.True(OrderActionLifecycleOptions.MinExecutionTimeoutSeconds > new RequestTimeoutOptions().ApproveSeconds);
     }
 
     [Fact]
@@ -142,7 +143,7 @@ public class OrderActionLifecycleOptionsValidationTests
     {
         // Every attempt of the consume may ask every leg once, and the retries wait between attempts.
         var attempts = WorkflowOrchestratorBus.RetryIntervals.Count + 1;
-        var longest = attempts * OrderActionExecutionConsumer.MaxLegs * OrderActionExecutionConsumer.LegTimeout.TotalSeconds
+        var longest = attempts * StepTimeoutOptions.ExecutionSteps * new StepTimeoutOptions().ExecutionStepSeconds
             + WorkflowOrchestratorBus.RetryIntervals.Sum(i => i.TotalSeconds);
 
         Assert.Equal(75.85, longest, 2);

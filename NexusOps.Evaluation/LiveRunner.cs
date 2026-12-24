@@ -60,19 +60,19 @@ public sealed record EvaluationResult(
 
 /// <summary>Sends dataset prompts to a running AgentHost and scores the tools it used and what it said.</summary>
 public sealed class LiveRunner(
-    HttpClient httpClient, string? bearerToken = null, TimeProvider? timeProvider = null, bool withFixtures = false)
+    HttpClient httpClient, string? bearerToken = null, TimeProvider? timeProvider = null, bool withFixtures = false,
+    int chatTimeoutSeconds = CliOptions.DefaultChatTimeoutSeconds)
 {
     /// <summary>The rule name of a request tool that a turn did not expect.</summary>
     public const string RequestNotExpected = "request-not-expected";
 
     private static readonly TimeSpan ReachabilityTimeout = TimeSpan.FromSeconds(3);
-    private static readonly TimeSpan CaseTimeout = TimeSpan.FromSeconds(60);
     private static readonly TimeSpan DefaultRetryAfter = TimeSpan.FromSeconds(60);
 
     // A longer wait is the daily budget's, which lasts until midnight.
     private static readonly TimeSpan LongestWait = TimeSpan.FromSeconds(120);
 
-    private const string BudgetUsedUp = "AgentHost refused for longer than 120 s (the daily token budget); nothing more is sent.";
+    private const string BudgetUsedUp = "AgentHost refused for longer than 120 s (the daily token budget, or this caller's share of it); nothing more is sent.";
 
     // AgentHost answers with ASP.NET's web defaults and writes enum values as text.
     private static readonly JsonSerializerOptions ResponseOptions =
@@ -247,7 +247,7 @@ public sealed class LiveRunner(
         try
         {
             using var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            cts.CancelAfter(CaseTimeout);
+            cts.CancelAfter(TimeSpan.FromSeconds(chatTimeoutSeconds));
 
             // The header goes on this request only, never DefaultRequestHeaders, so the probe stays anonymous.
             using var request = new HttpRequestMessage(HttpMethod.Post, "/api/chat")

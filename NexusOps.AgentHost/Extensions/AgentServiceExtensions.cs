@@ -1,9 +1,11 @@
 using Microsoft.Agents.AI;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Diagnostics.HealthChecks;
 using Microsoft.Extensions.Options;
 using NexusOps.AgentHost.Authentication;
 using NexusOps.AgentHost.Configuration;
+using NexusOps.AgentHost.Model;
 using NexusOps.AgentHost.Services;
 using OpenAI.Responses;
 using System.ClientModel;
@@ -70,14 +72,40 @@ public static class AgentServiceExtensions
                     }
                 },
                 model: opts.DeploymentName,
-                clientFactory: client => new ToolDataMarkingChatClient(client));
+                // Feature 043 (research D5): the watcher is next to the model, below the tool loop.
+                clientFactory: client => new ToolDataMarkingChatClient(new ModelWatchingChatClient(
+                    client,
+                    TimeSpan.FromSeconds(opts.CallTimeoutSeconds),
+                    SaysFailed,
+                    sp.GetRequiredService<ModelState>(),
+                    sp.GetRequiredService<ModelMetrics>(),
+                    sp.GetRequiredService<ILoggerFactory>().CreateLogger<ModelWatchingChatClient>())));
         });
+
+        // Feature 043 (ISSUES.md REL-6): what the calls to the model have shown, in a metric and in the health.
+        // The check can never take the service out of use: approvals work without the model (FR-012).
+        services.AddMetrics();
+        services.TryAddSingleton(TimeProvider.System);
+        services.AddSingleton<ModelState>();
+        services.AddSingleton<ModelMetrics>();
+        services.AddHealthChecks().AddCheck<ModelHealthCheck>("model", failureStatus: HealthStatus.Degraded, tags: ["ready"]);
 
         services.TryAddSingleton<ICallerContext, CallerContext>();
         services.AddSingleton<IAgentService, AgentService>();
 
         return services;
     }
+
+    /// <summary>
+    /// The provider answers 200 and still says that the model failed. Without this check the caller would get an
+    /// empty answer that looks like a success (feature 043 D5).
+    /// </summary>
+    private static bool SaysFailed(object? raw) => raw switch
+    {
+        ResponseResult result => result.Status == ResponseStatus.Failed,
+        StreamingResponseFailedUpdate or StreamingResponseErrorUpdate => true,
+        _ => false
+    };
 
     /// <summary>
     /// The client of the Responses API at the resource's v1 address. Chat Completions refuses tools
@@ -92,6 +120,7 @@ public static class AgentServiceExtensions
         {
             clientOptions.Transport = transport;
         }
+        clientOptions.AddPolicy(new LastStatusPolicy(), PipelinePosition.PerTry);
 
         return new ResponsesClient(new ApiKeyCredential(options.ApiKey), clientOptions);
     }

@@ -18,6 +18,11 @@ public static class OrderActionApprovalRule
         if (action.RequestedByIssuer is null || action.RequestedBySubject is null)
             return CannotApproveReasons.RequesterUnknown;
 
+        // Subjects can only be compared within one provider: after a change of provider, the same person has a
+        // new identity and could otherwise approve their own older request (feature 043, FR-022).
+        if (!string.Equals(action.RequestedByIssuer, caller.Issuer, StringComparison.Ordinal))
+            return CannotApproveReasons.OtherProvider;
+
         var requester = new CallerIdentity(action.RequestedByIssuer, action.RequestedBySubject, action.RequestedByName);
         return requester.IsSameCaller(caller) ? CannotApproveReasons.OwnRequest : null;
     }

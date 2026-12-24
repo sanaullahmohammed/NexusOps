@@ -19,6 +19,16 @@ public sealed class ChatGuardrailOptionsValidator : IValidateOptions<ChatGuardra
         RequirePositive(options.PerCallerWindowSeconds, nameof(options.PerCallerWindowSeconds), failures);
         RequirePositive(options.MaxConcurrentRequests, nameof(options.MaxConcurrentRequests), failures);
         RequirePositive(options.DailyTokenLimit, nameof(options.DailyTokenLimit), failures);
+        if (options.PerCallerDailyTokenLimit is { } share)
+        {
+            RequirePositive(share, nameof(options.PerCallerDailyTokenLimit), failures);
+            // A larger share would have no effect, so nobody should believe in it (feature 043).
+            if (options.DailyTokenLimit > 0 && share > options.DailyTokenLimit)
+            {
+                failures.Add($"{ChatGuardrailOptions.SectionName}:{nameof(options.DailyTokenLimit)} must be at least " +
+                    $"{ChatGuardrailOptions.SectionName}:{nameof(options.PerCallerDailyTokenLimit)}.");
+            }
+        }
 
         var proxies = options.TrustedProxies ?? [];
         for (var i = 0; i < proxies.Length; i++)

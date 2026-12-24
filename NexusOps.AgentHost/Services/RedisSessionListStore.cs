@@ -8,7 +8,7 @@ namespace NexusOps.AgentHost.Services;
 /// D2): inside MULTI, EXPIRE still runs after a failed RPUSH, so a <c>WRONGTYPE</c> key would have its
 /// window restarted. The script aborts at the failing RPUSH before LTRIM or EXPIRE.
 /// </summary>
-public sealed class RedisSessionListStore(IConnectionMultiplexer redis) : ISessionListStore
+public sealed class RedisSessionListStore(RedisConnection redis) : ISessionListStore
 {
     /// <summary>ARGV[1] = cap, ARGV[2] = window in seconds, ARGV[3..] = messages in order.</summary>
     private const string SaveScript = """
@@ -30,16 +30,16 @@ public sealed class RedisSessionListStore(IConnectionMultiplexer redis) : ISessi
         for (var i = 0; i < elements.Count; i++)
             args[i + 2] = elements[i];
 
-        await redis.GetDatabase().ScriptEvaluateAsync(SaveScript, [(RedisKey)key], args);
+        await (await redis.GetDatabaseAsync()).ScriptEvaluateAsync(SaveScript, [(RedisKey)key], args);
     }
 
     public async Task<IReadOnlyList<string>> ReadAsync(string key)
     {
-        var values = await redis.GetDatabase().ListRangeAsync(key, 0, -1);
+        var values = await (await redis.GetDatabaseAsync()).ListRangeAsync(key, 0, -1);
         return [.. values.Select(v => (string)v!)];
     }
 
-    public Task RefreshAsync(string key, TimeSpan ttl) => redis.GetDatabase().KeyExpireAsync(key, ttl);
+    public async Task RefreshAsync(string key, TimeSpan ttl) => await (await redis.GetDatabaseAsync()).KeyExpireAsync(key, ttl);
 
-    public Task<bool> DeleteAsync(string key) => redis.GetDatabase().KeyDeleteAsync(key);
+    public async Task<bool> DeleteAsync(string key) => await (await redis.GetDatabaseAsync()).KeyDeleteAsync(key);
 }

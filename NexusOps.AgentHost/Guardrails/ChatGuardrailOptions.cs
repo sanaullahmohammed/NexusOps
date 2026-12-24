@@ -28,6 +28,15 @@ public sealed class ChatGuardrailOptions
     public long DailyTokenLimit { get; set; } = 1_000_000;
 
     /// <summary>
+    /// Model tokens one caller may consume of <see cref="DailyTokenLimit"/> per UTC day, over all
+    /// instances (feature 043, ISSUES.md SEC-7). Default: half of it, whatever it is set to.
+    /// </summary>
+    public long? PerCallerDailyTokenLimit { get; set; }
+
+    /// <summary>The share that applies: the setting, or half of the shared budget, but at least one token.</summary>
+    public long CallerShare => PerCallerDailyTokenLimit ?? Math.Max(1, DailyTokenLimit / 2);
+
+    /// <summary>
     /// Proxies (IP addresses or CIDR networks) allowed to supply the caller's address through
     /// <c>X-Forwarded-For</c>. Empty by default: no proxy is trusted, including loopback.
     /// </summary>

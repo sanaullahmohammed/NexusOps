@@ -1,3 +1,6 @@
+using NexusOps.AgentHost.Messaging;
+using Microsoft.Extensions.DependencyInjection;
+using System.Diagnostics;
 using System.Net.Http.Json;
 using System.Text.Json;
 
@@ -16,7 +19,7 @@ public class ApprovalTimeoutTests : IAsyncLifetime
     // No responders: the fake consumers receive the message and never answer, so each request
     // raises a genuine RequestTimeoutException at the real call site.
     public async Task InitializeAsync() =>
-        _host = await ApprovalTestHost.StartAsync(timeout: TimeSpan.FromMilliseconds(300));
+        _host = await ApprovalTestHost.StartAsync(timeout: TimeSpan.FromSeconds(1));
 
     public async Task DisposeAsync() => await _host.DisposeAsync();
 
@@ -56,5 +59,29 @@ public class ApprovalTimeoutTests : IAsyncLifetime
         Assert.Contains(id.ToString(), detail);
         Assert.Contains("could not be confirmed", detail);
         Assert.Contains("safe to retry", detail);
+    }
+
+    /// <summary>
+    /// Feature 043 FR-015: each of the three waits follows its own setting. The other two stay at 30 s, so an
+    /// endpoint that read a neighbour's would answer far too late.
+    /// </summary>
+    [Theory]
+    [InlineData("approve")]
+    [InlineData("reject")]
+    [InlineData("list")]
+    public async Task EachEndpoint_WaitsForItsOwnSetting(string which)
+    {
+        await using var host = await ApprovalTestHost.StartAsync(services: s => s.Configure<RequestTimeoutOptions>(o =>
+        {
+            o.ApproveSeconds = which == "approve" ? 1 : 30;
+            o.RejectSeconds = which == "reject" ? 1 : 30;
+            o.ListSeconds = which == "list" ? 1 : 30;
+        }));
+
+        var watch = Stopwatch.StartNew();
+        using var response = which == "list" ? await host.GetAsync("status=pending") : await host.PostAsync(which, Guid.NewGuid());
+
+        Assert.Equal(504, (int)response.StatusCode);
+        Assert.InRange(watch.Elapsed.TotalSeconds, 0.9, 10);
     }
 }

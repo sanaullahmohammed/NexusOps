@@ -91,6 +91,28 @@ public class LiveRunnerTests
     }
 
     [Fact]
+    public async Task AChatThatTakesLongerThanItsTimeout_IsAnError()
+    {
+        using var client = new HttpClient(new SilentHandler()) { BaseAddress = new Uri("http://stub-agent-host") };
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+
+        var result = await new LiveRunner(client, chatTimeoutSeconds: 1).RunCaseAsync(Case());
+
+        Assert.False(result.Passed);
+        // Two tries of 1 s, and not of the default 60.
+        Assert.InRange(watch.Elapsed.TotalSeconds, 1.8, 15);
+    }
+
+    private sealed class SilentHandler : HttpMessageHandler
+    {
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            await Task.Delay(Timeout.Infinite, cancellationToken);
+            throw new InvalidOperationException("unreachable");
+        }
+    }
+
+    [Fact]
     public async Task WhenNoToolIsInvoked_TheCaseFails()
     {
         var handler = new StubHandler(_ => JsonResponse(new { response = "just chatting", sessionId = "s1", toolsInvoked = Array.Empty<string>() }));

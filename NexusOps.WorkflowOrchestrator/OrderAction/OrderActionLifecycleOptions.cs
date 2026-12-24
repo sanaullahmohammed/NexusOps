@@ -1,5 +1,6 @@
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
+using NexusOps.Contracts.Configuration;
 
 namespace NexusOps.WorkflowOrchestrator.OrderAction;
 
@@ -45,19 +46,23 @@ public sealed class OrderActionLifecycleOptions
 
 /// <summary>
 /// Startup validation for <see cref="OrderActionLifecycleOptions"/>: every bad key is named, and no
-/// value is echoed (as <see cref="Messaging.BusRepliesOptionsValidator"/> does).
+/// value is echoed (as <see cref="Messaging.BusRepliesOptionsValidator"/> does). Feature 043 (FR-016): a
+/// limit must also be longer than the work that it limits.
 /// </summary>
-public sealed class OrderActionLifecycleOptionsValidator : IValidateOptions<OrderActionLifecycleOptions>
+public sealed class OrderActionLifecycleOptionsValidator(IOptions<StepTimeoutOptions> stepOptions) : IValidateOptions<OrderActionLifecycleOptions>
 {
     public ValidateOptionsResult Validate(string? name, OrderActionLifecycleOptions options)
     {
+        var steps = stepOptions.ValueIfValid();
         var failures = new List<string>();
         Check(failures, nameof(OrderActionLifecycleOptions.ApprovalWindowMinutes), options.ApprovalWindowMinutes,
             OrderActionLifecycleOptions.MinApprovalWindowMinutes, OrderActionLifecycleOptions.MaxApprovalWindowMinutes);
         Check(failures, nameof(OrderActionLifecycleOptions.ExecutionTimeoutSeconds), options.ExecutionTimeoutSeconds,
-            OrderActionLifecycleOptions.MinExecutionTimeoutSeconds, OrderActionLifecycleOptions.MaxExecutionTimeoutSeconds);
+            OrderActionLifecycleOptions.MinExecutionTimeoutSeconds, OrderActionLifecycleOptions.MaxExecutionTimeoutSeconds,
+            StepTimeoutOptions.ExecutionSteps, nameof(steps.ExecutionStepSeconds), steps?.ExecutionStepSeconds);
         Check(failures, nameof(OrderActionLifecycleOptions.ValidationTimeoutSeconds), options.ValidationTimeoutSeconds,
-            OrderActionLifecycleOptions.MinValidationTimeoutSeconds, OrderActionLifecycleOptions.MaxValidationTimeoutSeconds);
+            OrderActionLifecycleOptions.MinValidationTimeoutSeconds, OrderActionLifecycleOptions.MaxValidationTimeoutSeconds,
+            1, nameof(steps.RequestCheckSeconds), steps?.RequestCheckSeconds);
         Check(failures, nameof(OrderActionLifecycleOptions.SweepIntervalSeconds), options.SweepIntervalSeconds,
             OrderActionLifecycleOptions.MinSweepIntervalSeconds, OrderActionLifecycleOptions.MaxSweepIntervalSeconds);
         Check(failures, nameof(OrderActionLifecycleOptions.RetentionDays), options.RetentionDays,
@@ -67,10 +72,14 @@ public sealed class OrderActionLifecycleOptionsValidator : IValidateOptions<Orde
         return failures.Count == 0 ? ValidateOptionsResult.Success : ValidateOptionsResult.Fail(failures);
     }
 
-    private static void Check(List<string> failures, string key, int value, int min, int max)
+    private static void Check(
+        List<string> failures, string key, int value, int min, int max, int times = 0, string stepKey = "", int? stepSeconds = null)
     {
+        key = $"{OrderActionLifecycleOptions.SectionName}:{key}";
         if (value < min || value > max)
-            failures.Add($"{OrderActionLifecycleOptions.SectionName}:{key} must be between {min} and {max}.");
+            failures.Add($"{key} must be between {min} and {max}.");
+        else if (stepSeconds is { } step && StepTimeoutOptions.TooShort(key, value, times, stepKey, step) is { } failure)
+            failures.Add(failure);
     }
 }
 
@@ -83,6 +92,7 @@ public static class OrderActionLifecycleServiceExtensions
     /// </summary>
     public static IServiceCollection AddOrderActionLifecycle(this IServiceCollection services, IConfiguration configuration)
     {
+        services.AddValidatedOptions<StepTimeoutOptions>(configuration, StepTimeoutOptions.SectionName);
         services.AddOptions<OrderActionLifecycleOptions>()
             .Bind(configuration.GetSection(OrderActionLifecycleOptions.SectionName))
             .ValidateOnStart();

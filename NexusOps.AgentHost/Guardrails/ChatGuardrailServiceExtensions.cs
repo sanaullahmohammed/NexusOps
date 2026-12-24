@@ -33,8 +33,10 @@ public static class ChatGuardrailServiceExtensions
         // D2/D4: the concurrency gate and the shared daily budget. TryAdd, so tests can supply a
         // fake tally and clock; production uses Redis and the system clock.
         services.TryAddSingleton(TimeProvider.System);
+        services.TryAddSingleton<RedisConnection>();
         services.TryAddSingleton<ITokenTallyStore, RedisTokenTallyStore>();
         services.TryAddSingleton<IDailyTokenBudget, DailyTokenBudget>();
+        services.AddHostedService<TallyWarmUp>();
         services.AddSingleton<ChatConcurrencyGate>();
 
         // D1: per-caller fixed window, scoped to the chat group by policy name. Options come from

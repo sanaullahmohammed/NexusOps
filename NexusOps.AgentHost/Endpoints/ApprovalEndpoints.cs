@@ -1,4 +1,5 @@
 using MassTransit;
+using Microsoft.Extensions.Options;
 using NexusOps.AgentHost.Authentication;
 using NexusOps.AgentHost.Messaging;
 using NexusOps.Contracts.Dtos;
@@ -30,7 +31,7 @@ public static class ApprovalEndpoints
         var group = app.MapGroup("/api/approvals").WithTags("Approvals")
             .RequireAuthorization(CallerAuthenticationOptions.ApproverPolicy);
 
-        group.MapGet("/", async (HttpContext http, CallerIdentityFactory callers, IRequestClient<ListPendingOrderActions> client, CancellationToken ct) =>
+        group.MapGet("/", async (HttpContext http, CallerIdentityFactory callers, IRequestClient<ListPendingOrderActions> client, IOptions<RequestTimeoutOptions> timeouts, CancellationToken ct) =>
         {
             if (callers.FromPrincipal(http.User) is not { } caller)
             {
@@ -48,7 +49,7 @@ public static class ApprovalEndpoints
             try
             {
                 var response = await client.GetBoundedResponse<ListPendingOrderActions, PendingOrderActionList>(
-                    new ListPendingOrderActions(caller), AgentHostBus.ListTimeout, ct);
+                    new ListPendingOrderActions(caller), TimeSpan.FromSeconds(timeouts.Value.ListSeconds), ct);
                 return Results.Ok(response.Message);
             }
             catch (RequestTimeoutException)
@@ -68,7 +69,7 @@ public static class ApprovalEndpoints
         })
         .WithName("ListPendingOrderActions")
         .WithSummary("List the actions that wait for approval")
-        .WithDescription("For approvers. Returns the refunds and cancellations that wait for a decision and whose approval window has not closed, oldest request first, at most 50 of them. totalPending counts every waiting action, so a total above the number of items means the list was cut off. cannotApprove is null if the caller can approve the action, own_request if the caller requested it (another approver must decide it, but the caller can still reject it) and requester_unknown if no requester is recorded (it can only be rejected). The only supported status is pending.")
+        .WithDescription("For approvers. Returns the refunds and cancellations that wait for a decision and whose approval window has not closed, oldest request first, at most 50 of them. totalPending counts every waiting action, so a total above the number of items means the list was cut off. cannotApprove is null if the caller can approve the action, own_request if the caller requested it (another approver must decide it, but the caller can still reject it), requester_unknown if no requester is recorded, and other_provider if it was requested under another identity provider (both can only be rejected). The only supported status is pending.")
         .Produces<PendingOrderActionList>(StatusCodes.Status200OK)
         .Produces(StatusCodes.Status401Unauthorized)
         .Produces(StatusCodes.Status403Forbidden)
@@ -76,7 +77,7 @@ public static class ApprovalEndpoints
         .ProducesProblem(StatusCodes.Status503ServiceUnavailable)
         .ProducesProblem(StatusCodes.Status504GatewayTimeout);
 
-        group.MapPost("/{id:guid}/approve", async (Guid id, HttpContext http, CallerIdentityFactory callers, IRequestClient<ApproveOrderAction> client, ILoggerFactory loggers, CancellationToken ct) =>
+        group.MapPost("/{id:guid}/approve", async (Guid id, HttpContext http, CallerIdentityFactory callers, IRequestClient<ApproveOrderAction> client, IOptions<RequestTimeoutOptions> timeouts, ILoggerFactory loggers, CancellationToken ct) =>
         {
             // The decider is the authenticated caller and nothing else: not the body, not the query,
             // not a header (feature 025 FR-007, research D12).
@@ -91,7 +92,7 @@ public static class ApprovalEndpoints
                 // response carries the real result, not an interim acknowledgment
                 // (research.md Decision 3; timeout budget in contracts/saga-message-contracts.md).
                 var response = await client.GetBoundedResponse<ApproveOrderAction, OrderActionDecisionResult>(
-                    new ApproveOrderAction(id, caller), AgentHostBus.ApproveTimeout, ct);
+                    new ApproveOrderAction(id, caller), TimeSpan.FromSeconds(timeouts.Value.ApproveSeconds), ct);
                 return response.Message.DecisionStatus switch
                 {
                     OrderActionDecisionOutcome.SelfApprovalRefused => Refuse(loggers, caller, response.Message,
@@ -103,6 +104,11 @@ public static class ApprovalEndpoints
                         "https://tools.ietf.org/html/rfc9110#section-15.5.10",
                         "This action has no recorded requester.",
                         "It was requested before requesters were recorded, so separation of duties cannot be checked. Reject it, and request it again.",
+                        StatusCodes.Status409Conflict),
+                    OrderActionDecisionOutcome.RequesterFromAnotherProvider => Refuse(loggers, caller, response.Message,
+                        "https://tools.ietf.org/html/rfc9110#section-15.5.10",
+                        "This action was requested under another identity provider.",
+                        "It cannot be shown that the requester is somebody else, so it cannot be approved. It is still pending. Reject it, and request it again.",
                         StatusCodes.Status409Conflict),
                     _ => Results.Ok(response.Message)
                 };
@@ -128,14 +134,14 @@ public static class ApprovalEndpoints
         })
         .WithName("ApproveOrderAction")
         .WithSummary("Approve a pending refund or cancellation")
-        .WithDescription("Executes the requested mutation and returns the real outcome (Executed, Failed, FailedAndCompensated, or RequiresReconciliation: a change was made, or may have been, and could not be confirmed completed or reverted, so an operator must check it), or reports AlreadyDecided/NotFound. Expired means the approval window closed without a decision: nothing was executed, and the action has to be requested again. The decider is the authenticated caller. Two refusals leave the action pending: 403 SelfApprovalRefused when the caller requested it, and 409 RequesterUnknown when it was requested before requesters were recorded (reject it and request it again).")
+        .WithDescription("Executes the requested mutation and returns the real outcome (Executed, Failed, FailedAndCompensated, or RequiresReconciliation: a change was made, or may have been, and could not be confirmed completed or reverted, so an operator must check it), or reports AlreadyDecided/NotFound. Expired means the approval window closed without a decision: nothing was executed, and the action has to be requested again. The decider is the authenticated caller. Three refusals leave the action pending: 403 SelfApprovalRefused when the caller requested it, 409 RequesterUnknown when it was requested before requesters were recorded, and 409 RequesterFromAnotherProvider when it was requested under another identity provider (in both cases, reject it and request it again).")
         .Produces<OrderActionDecisionResult>(StatusCodes.Status200OK)
         .Produces(StatusCodes.Status401Unauthorized)
         .ProducesProblem(StatusCodes.Status403Forbidden)
         .ProducesProblem(StatusCodes.Status409Conflict)
         .ProducesProblem(StatusCodes.Status504GatewayTimeout);
 
-        group.MapPost("/{id:guid}/reject", async (Guid id, string? reason, HttpContext http, CallerIdentityFactory callers, IRequestClient<RejectOrderAction> client, CancellationToken ct) =>
+        group.MapPost("/{id:guid}/reject", async (Guid id, string? reason, HttpContext http, CallerIdentityFactory callers, IRequestClient<RejectOrderAction> client, IOptions<RequestTimeoutOptions> timeouts, CancellationToken ct) =>
         {
             if (callers.FromPrincipal(http.User) is not { } caller)
             {
@@ -163,7 +169,7 @@ public static class ApprovalEndpoints
             try
             {
                 var response = await client.GetBoundedResponse<RejectOrderAction, OrderActionDecisionResult>(
-                    new RejectOrderAction(id, reason, caller), AgentHostBus.RejectTimeout, ct);
+                    new RejectOrderAction(id, reason, caller), TimeSpan.FromSeconds(timeouts.Value.RejectSeconds), ct);
                 return Results.Ok(response.Message);
             }
             catch (RequestTimeoutException)

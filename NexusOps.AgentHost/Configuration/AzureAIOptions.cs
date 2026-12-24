@@ -21,6 +21,15 @@ public sealed class AzureAIOptions
     /// </summary>
     public string? ReasoningEffort { get; set; }
 
+    public const int MinCallTimeoutSeconds = 5;
+    public const int MaxCallTimeoutSeconds = 600;
+
+    /// <summary>
+    /// The longest one call to the model may take, with the client's own repeats (feature 043 D6). Default 45,
+    /// valid 5 to 600. A slower call ends as a model failure, so set it higher for much reasoning.
+    /// </summary>
+    public int CallTimeoutSeconds { get; set; } = 45;
+
     public string AgentName { get; set; } = "NexusOpsAgent";
     public string AgentInstructions { get; set; } = """
     # 1. ROLE AND PURPOSE

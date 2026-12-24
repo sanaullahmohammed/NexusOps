@@ -95,10 +95,38 @@ public class BoundedRequestTests
     }
 
     [Fact]
-    public void TheBoundsMatchTheRegisteredClientTimeouts()
+    public async Task TheBound_IsAlsoTheTimeoutAndTheMessagesTimeToLive_InMassTransit()
     {
-        Assert.Equal(TimeSpan.FromSeconds(25), AgentHostBus.ApproveTimeout);
-        Assert.Equal(TimeSpan.FromSeconds(5), AgentHostBus.RejectTimeout);
+        await using var provider = new ServiceCollection()
+            .AddMassTransitTestHarness(x =>
+            {
+                x.AddConsumer<LifetimeRecorder>();
+                x.AddRequestClient<ApproveOrderAction>(RequestTimeout.After(s: 1));
+            })
+            .BuildServiceProvider(true);
+        await provider.GetRequiredService<MassTransit.Testing.ITestHarness>().Start();
+        using var scope = provider.CreateScope();
+        var client = scope.ServiceProvider.GetRequiredService<IRequestClient<ApproveOrderAction>>();
+
+        // The answer comes after the client's own second: the bound replaces it.
+        var response = await client.GetBoundedResponse<ApproveOrderAction, OrderActionDecisionResult>(
+            Message, TimeSpan.FromSeconds(42), CancellationToken.None);
+
+        // How long the message lives, as its consumer saw it. The two times are taken at different moments, which a
+        // busy machine moves apart.
+        Assert.InRange(double.Parse(response.Message.Message, System.Globalization.CultureInfo.InvariantCulture), 40, 60);
+    }
+
+    private sealed class LifetimeRecorder : IConsumer<ApproveOrderAction>
+    {
+        public async Task Consume(ConsumeContext<ApproveOrderAction> context)
+        {
+            await Task.Delay(1500);
+            var lives = (context.ExpirationTime!.Value.ToUniversalTime() - context.SentTime!.Value.ToUniversalTime()).TotalSeconds;
+            await context.RespondAsync(new OrderActionDecisionResult(
+                context.Message.ApprovalReference, OrderActionDecisionOutcome.Approved, OrderActionExecutionOutcome.Executed,
+                lives.ToString(System.Globalization.CultureInfo.InvariantCulture)));
+        }
     }
 
     [Fact]
@@ -116,7 +144,7 @@ public class BoundedRequestTests
         var problem = await response.Content.ReadFromJsonAsync<JsonElement>();
         Assert.Contains("could not be confirmed", problem.GetProperty("detail").GetString());
         Assert.True(
-            clock.Elapsed < AgentHostBus.RejectTimeout + TimeSpan.FromSeconds(1),
+            clock.Elapsed < TimeSpan.FromSeconds(new RequestTimeoutOptions().RejectSeconds + 1),
             $"Took {clock.Elapsed}.");
     }
 }

@@ -14,7 +14,7 @@ public static class LiveEvaluation
     {
         output ??= Console.Out;
         var time = timeProvider ?? TimeProvider.System;
-        var runner = new LiveRunner(httpClient, bearerToken, time, options.WithFixtures);
+        var runner = new LiveRunner(httpClient, bearerToken, time, options.WithFixtures, options.ChatTimeoutSeconds);
 
         // FR-016: reachability is determined before any dataset prompt is sent — the dataset isn't
         // even loaded yet on this path.

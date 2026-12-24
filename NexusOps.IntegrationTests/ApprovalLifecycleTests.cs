@@ -622,6 +622,40 @@ public sealed class ApprovalLifecycleTests(WorkflowOrchestratorFixture fixture, 
         await AssertNoNewRefusalsAsync(refusalsBefore);
     }
 
+    // ---- feature 043: an approver of another identity provider (FR-022) --------------------------------------
+
+    [Fact]
+    public async Task AnActionFromAnotherProvider_IsMarked_CannotBeApproved_AndCanBeRejected()
+    {
+        const string orderId = "ORD-0009";
+        var refusalsBefore = await RefusalCountAsync();
+        var orderBefore = await fixture.GetOrderAsync(orderId);
+        var reference = await RequestRefundAsync(orderId, 1.00m, "integration test: feature 043, another provider", Alice);
+        await WaitForStateAsync(reference, "AwaitingApproval", RowWait);
+        // The same person after a change of provider: another issuer, and a new subject.
+        var aliceElsewhere = new CallerIdentity("https://new-provider.example", "a-new-subject", "alice");
+
+        var item = Assert.Single(
+            (await fixture.ListClient.GetResponse<PendingOrderActionList>(new ListPendingOrderActions(aliceElsewhere))).Message.Items,
+            i => i.ApprovalReference == reference);
+        Assert.Equal(CannotApproveReasons.OtherProvider, item.CannotApprove);
+
+        var refused = (await fixture.ApproveClient.GetResponse<OrderActionDecisionResult>(new ApproveOrderAction(reference, aliceElsewhere))).Message;
+        Assert.Equal(OrderActionDecisionOutcome.RequesterFromAnotherProvider, refused.DecisionStatus);
+        var row = await fixture.ReadOrderActionRowAsync(reference);
+        Assert.Equal("AwaitingApproval", row!.CurrentState);
+        Assert.Null(row.DecidedAt);
+
+        var rejected = (await fixture.RejectClient.GetResponse<OrderActionDecisionResult>(
+            new RejectOrderAction(reference, "requested under the old provider", aliceElsewhere))).Message;
+        Assert.Equal(OrderActionDecisionOutcome.Rejected, rejected.DecisionStatus);
+
+        var orderAfter = await fixture.GetOrderAsync(orderId);
+        Assert.Equal(orderBefore.Status, orderAfter.Status);
+        Assert.Equal(orderBefore.RefundedAmount, orderAfter.RefundedAmount);
+        await AssertNoNewRefusalsAsync(refusalsBefore);
+    }
+
     // ---- case 5: a rejection with a reason (T054; FR-021, FR-023, SC-006) ----------------------------------
 
     [Fact]

@@ -23,7 +23,8 @@ if (string.IsNullOrWhiteSpace(token))
     token = null;
 }
 
-using var httpClient = new HttpClient { BaseAddress = new Uri(options.BaseUrl) };
+// Every request has its own limit. The client's own 100 s would cut a longer --chat-timeout short.
+using var httpClient = new HttpClient { BaseAddress = new Uri(options.BaseUrl), Timeout = Timeout.InfiniteTimeSpan };
 return await LiveEvaluation.RunAsync(options, httpClient, token);
 
 static int RunValidateOnly(string datasetPath)

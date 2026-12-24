@@ -1,5 +1,6 @@
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
+using NexusOps.Contracts.Configuration;
 
 namespace NexusOps.WorkflowOrchestrator.OrderInvestigation;
 
@@ -36,15 +37,17 @@ public sealed class OrderInvestigationLifecycleOptions
 
 /// <summary>
 /// Startup validation for <see cref="OrderInvestigationLifecycleOptions"/>: every bad key is named, and no
-/// value is echoed.
+/// value is echoed. Feature 043 (FR-016): the limit must also be longer than an investigation can take.
 /// </summary>
-public sealed class OrderInvestigationLifecycleOptionsValidator : IValidateOptions<OrderInvestigationLifecycleOptions>
+public sealed class OrderInvestigationLifecycleOptionsValidator(IOptions<StepTimeoutOptions> stepOptions) : IValidateOptions<OrderInvestigationLifecycleOptions>
 {
     public ValidateOptionsResult Validate(string? name, OrderInvestigationLifecycleOptions options)
     {
+        var steps = stepOptions.ValueIfValid();
         var failures = new List<string>();
         Check(failures, nameof(OrderInvestigationLifecycleOptions.TimeLimitSeconds), options.TimeLimitSeconds,
-            OrderInvestigationLifecycleOptions.MinTimeLimitSeconds, OrderInvestigationLifecycleOptions.MaxTimeLimitSeconds);
+            OrderInvestigationLifecycleOptions.MinTimeLimitSeconds, OrderInvestigationLifecycleOptions.MaxTimeLimitSeconds,
+            nameof(steps.InvestigationSourceSeconds), steps?.InvestigationSourceSeconds);
         Check(failures, nameof(OrderInvestigationLifecycleOptions.SweepIntervalSeconds), options.SweepIntervalSeconds,
             OrderInvestigationLifecycleOptions.MinSweepIntervalSeconds, OrderInvestigationLifecycleOptions.MaxSweepIntervalSeconds);
         Check(failures, nameof(OrderInvestigationLifecycleOptions.RetentionDays), options.RetentionDays,
@@ -54,10 +57,15 @@ public sealed class OrderInvestigationLifecycleOptionsValidator : IValidateOptio
         return failures.Count == 0 ? ValidateOptionsResult.Success : ValidateOptionsResult.Fail(failures);
     }
 
-    private static void Check(List<string> failures, string key, int value, int min, int max)
+    private static void Check(
+        List<string> failures, string key, int value, int min, int max, string stepKey = "", int? stepSeconds = null)
     {
+        key = $"{OrderInvestigationLifecycleOptions.SectionName}:{key}";
         if (value < min || value > max)
-            failures.Add($"{OrderInvestigationLifecycleOptions.SectionName}:{key} must be between {min} and {max}.");
+            failures.Add($"{key} must be between {min} and {max}.");
+        else if (stepSeconds is { } step
+            && StepTimeoutOptions.TooShort(key, value, StepTimeoutOptions.InvestigationRounds, stepKey, step) is { } failure)
+            failures.Add(failure);
     }
 }
 
@@ -70,6 +78,7 @@ public static class OrderInvestigationLifecycleServiceExtensions
     /// </summary>
     public static IServiceCollection AddOrderInvestigationLifecycle(this IServiceCollection services, IConfiguration configuration)
     {
+        services.AddValidatedOptions<StepTimeoutOptions>(configuration, StepTimeoutOptions.SectionName);
         services.AddOptions<OrderInvestigationLifecycleOptions>()
             .Bind(configuration.GetSection(OrderInvestigationLifecycleOptions.SectionName))
             .ValidateOnStart();

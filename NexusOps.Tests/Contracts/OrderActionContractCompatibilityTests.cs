@@ -74,6 +74,9 @@ public class OrderActionContractCompatibilityTests
         Assert.Equal(3, (int)OrderActionDecisionOutcome.NotFound);
         Assert.Equal(4, (int)OrderActionDecisionOutcome.SelfApprovalRefused);
         Assert.Equal(5, (int)OrderActionDecisionOutcome.RequesterUnknown);
+        Assert.Equal(6, (int)OrderActionDecisionOutcome.Expired);
+        Assert.Equal(7, (int)OrderActionDecisionOutcome.RequesterFromAnotherProvider);
+        Assert.Equal(8, Enum.GetValues<OrderActionDecisionOutcome>().Length);
     }
 
     [Fact]

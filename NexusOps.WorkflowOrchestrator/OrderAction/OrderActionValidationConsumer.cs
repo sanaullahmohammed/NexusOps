@@ -1,4 +1,6 @@
 using MassTransit;
+using Microsoft.Extensions.Options;
+using NexusOps.Contracts.Configuration;
 using NexusOps.Contracts.Dtos;
 using NexusOps.Contracts.Messages;
 
@@ -13,9 +15,11 @@ namespace NexusOps.WorkflowOrchestrator.OrderAction;
 /// <c>OrderFindingReported</c> event, so this feature's validation traffic never reaches feature
 /// 005's <c>OrderInvestigationSaga</c> queue (research.md Decision 1, implementation note).
 /// </summary>
-public sealed class OrderActionValidationConsumer(IRequestClient<RequestOrderFinding> orderClient) : IConsumer<BeginActionValidation>
+public sealed class OrderActionValidationConsumer(
+    IRequestClient<RequestOrderFinding> orderClient,
+    IOptions<StepTimeoutOptions> steps) : IConsumer<BeginActionValidation>
 {
-    private static readonly RequestTimeout PerLegTimeout = RequestTimeout.After(s: 5);
+    private readonly RequestTimeout _checkTimeout = RequestTimeout.After(s: steps.Value.RequestCheckSeconds);
 
     public async Task Consume(ConsumeContext<BeginActionValidation> context)
     {
@@ -27,7 +31,7 @@ public sealed class OrderActionValidationConsumer(IRequestClient<RequestOrderFin
         try
         {
             var response = await orderClient.GetResponse<OrderFindingReported>(
-                new RequestOrderFinding(correlationId, context.Message.OrderId), context.CancellationToken, PerLegTimeout);
+                new RequestOrderFinding(correlationId, context.Message.OrderId), context.CancellationToken, _checkTimeout);
             status = response.Message.Status;
             order = response.Message.Order;
         }

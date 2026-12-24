@@ -42,6 +42,60 @@ public class ChatGuardrailOptionsValidationTests
         }
     }
 
+    // ---- a caller's share (feature 043) ----
+
+    [Theory]
+    [InlineData(1_000_000, 500_000)]
+    [InlineData(100, 50)]
+    [InlineData(3, 1)]
+    [InlineData(1, 1)]
+    public void WithoutASetting_TheShareIsHalfOfTheSharedBudget_AndAtLeastOne(long limit, long expected)
+    {
+        var options = new ChatGuardrailOptions { DailyTokenLimit = limit };
+
+        Assert.Equal(expected, options.CallerShare);
+        Assert.Empty(Failures(options));
+    }
+
+    [Fact]
+    public void TheDefaultShare_HoldsOneFullEvaluation() =>
+        // The recorded full evaluation of feature 037 used 368,946 tokens under one caller (FR-025).
+        Assert.True(new ChatGuardrailOptions().CallerShare > 368_946);
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(999)]
+    [InlineData(1000)]
+    public void AShareUpToTheSharedBudget_IsAccepted_AndUsed(long share)
+    {
+        var options = new ChatGuardrailOptions { DailyTokenLimit = 1000, PerCallerDailyTokenLimit = share };
+
+        Assert.Empty(Failures(options));
+        Assert.Equal(share, options.CallerShare);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(-1)]
+    public void AShareOfZeroOrLess_IsNamed(long share) =>
+        Assert.Equal("ChatGuardrails:PerCallerDailyTokenLimit must be greater than zero.",
+            Assert.Single(Failures(new ChatGuardrailOptions { PerCallerDailyTokenLimit = share })));
+
+    [Fact]
+    public void AShareAboveTheSharedBudget_IsRefused_NamingBothKeys() =>
+        Assert.Equal("ChatGuardrails:DailyTokenLimit must be at least ChatGuardrails:PerCallerDailyTokenLimit.",
+            Assert.Single(Failures(new ChatGuardrailOptions { DailyTokenLimit = 1000, PerCallerDailyTokenLimit = 1001 })));
+
+    [Fact]
+    public async Task AShareThatIsNoNumber_StopsTheStart_AndIsNamed()
+    {
+        using var host = BuildHost(("ChatGuardrails:PerCallerDailyTokenLimit", "half"));
+
+        var ex = await Assert.ThrowsAnyAsync<Exception>(() => host.StartAsync());
+
+        Assert.Contains("ChatGuardrails:PerCallerDailyTokenLimit", ex.ToString());
+    }
+
     [Fact]
     public void EveryInvalidKey_IsReportedAtOnce()
     {

@@ -52,7 +52,14 @@ public enum OrderActionDecisionOutcome
     /// nothing is pending any more: request the action again. Appended, so that no existing number
     /// moves on the bus.
     /// </summary>
-    Expired = 6
+    Expired = 6,
+
+    /// <summary>
+    /// The requester and the approver come from different identity providers (feature 043, FR-022). One person
+    /// has another identity at each, so it cannot be shown that they are two people. Nothing was decided:
+    /// reject it, and request it again. Appended, so that no existing number moves on the bus.
+    /// </summary>
+    RequesterFromAnotherProvider = 7
 }
 
 /// <summary>
