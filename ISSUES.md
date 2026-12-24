@@ -17,7 +17,8 @@ entries accepted, [QUA-11](#qua-11) added): `b6571b7` (2026-12-23) - **Eighth pa
 ([REL-13](#rel-13), [QUA-13](#qua-13), from unticked tasks in old specs): `036c0bf` (2026-12-23) - **Tenth pass**
 ([SEC-10](#sec-10), [REL-14](#rel-14), [REL-15](#rel-15), from unticked checklist questions in old
 specs): `fea3b76` (2026-12-23) - **Eleventh pass**
-([QUA-14](#qua-14) added; feature 037's #185 closes four entries, and [QUA-2](#qua-2) in part): `890bdd1` (2026-12-24)
+([QUA-14](#qua-14) added; feature 037's #185 closes four entries, and [QUA-2](#qua-2) in part): `890bdd1` (2026-12-24) - **Twelfth pass**
+([QUA-15](#qua-15) added; feature 039's #187 closes four entries): `d0310bd` (2026-12-24)
 
 **Verification at first-pass audit time:** `dotnet build` clean · unit tests 174/174 · integration
 tests 4/4 · live evaluation 24/24 (100%) against the full Aspire stack on `gpt-5.4-nano`. Not
@@ -37,13 +38,14 @@ and 006, read against the code at `036c0bf`; nothing was run for them. The tenth
 checklist questions left unticked in eight specs, read against the code at `fea3b76`. REL-14 was reproduced
 on a separate RabbitMQ container; the other two were not run. The eleventh pass's one new entry was found by the agent itself in
 feature 037's live evaluation, and checked against the seed data at `890bdd1` (unit tests 1278/1278 and integration tests 35/35 on
-that content, before the merge).
+that content, before the merge). The twelfth pass's one new entry is a test that failed once during feature 039 (unit tests 1303/1303,
+and integration tests 34/35 and then 35/35, on the content of `d0310bd`, before the merge).
 
 Each finding cites `file:line` against the tree of the pass that last revised it: `424edfc` unless
 the entry says otherwise, and `87ab634` for entries the third pass rewrote (SEC-4's note, SEC-5,
 REL-6 to REL-9, QUA-7, ACC-1), `0735100` for the fourth pass's two additions, `6e22ddd` for the
 fifth pass's four, `93c0710` for the sixth pass's three, `04ddef8` for the seventh pass's one,
-`2868046` for the eighth pass's one, `036c0bf` for the ninth pass's two, `fea3b76` for the tenth pass's three, and `890bdd1` for the eleventh pass's one. Entries not revised since
+`2868046` for the eighth pass's one, `036c0bf` for the ninth pass's two, `fea3b76` for the tenth pass's three, `890bdd1` for the eleventh pass's one, and `d0310bd` for the twelfth pass's one. Entries not revised since
 the first pass were not re-verified in the third. Line numbers drift; the named symbols do not. SEC-5 in particular **cannot be reproduced at `424edfc`**,
 whose tracked `appsettings.Development.json` still held a real endpoint and deployment name; it is
 true only after #88.
@@ -97,14 +99,14 @@ real gaps that a demo can live with; each says why, and when to reopen it.
 | [REL-10](#rel-10) | low | **fixed-in-#159** | A stalled Redis added its client timeout to every chat, on the request path |
 | [REL-11](#rel-11) | low | **fixed-in-#177** | `CompensateOrderMutation` accepted any target status |
 | [REL-12](#rel-12) | medium | **fixed-in-#179** | An approved action whose execution never completed stayed `Executing` forever |
-| [REL-13](#rel-13) | low | accepted | A notification that cannot be read is discarded |
-| [REL-14](#rel-14) | low | accepted | `notification-service` can stop without a sign, or crash, when the broker cancels or refuses it |
+| [REL-13](#rel-13) | low | **fixed-in-#187** | A notification that could not be read was discarded |
+| [REL-14](#rel-14) | low | **fixed-in-#187** | `notification-service` could stop without a sign, or crash, when the broker cancelled or refused it |
 | [REL-15](#rel-15) | low | accepted | An investigation has no time limit, is never deleted, and logs no progress |
 | [QUA-1](#qua-1) | medium | **fixed-in-#185** | Nothing tested the system prompt's behavioural constraints |
 | [QUA-2](#qua-2) | medium | accepted, partly fixed in #185 | Evaluation dataset is saturated |
 | [QUA-3](#qua-3) | low | accepted | Nine hardcoded timeouts, none configurable |
 | [QUA-4](#qua-4) | low | accepted | History trimming is turn-counted, not token-counted |
-| [QUA-5](#qua-5) | low | accepted | `notification-service` and `frontend` have no tests |
+| [QUA-5](#qua-5) | low | **fixed-in-#187** | `notification-service` had no tests (`frontend/`: see [ACC-2](#acc-2)) |
 | [QUA-6](#qua-6) | low | **fixed-in-#185** | Tool results entered model context undelimited |
 | [QUA-7](#qua-7) | medium | accepted | The orchestration core is not domain-agnostic; Constitution Principle V required it until 2.0.0 |
 | [QUA-8](#qua-8) | low | accepted | The first daily-tally write after startup can time out, logging a spurious degraded/recovered pair |
@@ -113,7 +115,8 @@ real gaps that a demo can live with; each says why, and when to reopen it.
 | [QUA-11](#qua-11) | low | **fixed-in-#179** | `/reject` accepted a reason and dropped it |
 | [QUA-12](#qua-12) | low | accepted | Ended actions, with the names and reasons in them, are kept forever |
 | [QUA-13](#qua-13) | low | **fixed-in-#185** | Orders could not be listed by status, which feature 001 required |
-| [QUA-14](#qua-14) | low | open | One seed order names a product that does not match its SKU |
+| [QUA-14](#qua-14) | low | **fixed-in-#187** | One seed order named a product that did not match its SKU |
+| [QUA-15](#qua-15) | low | open | The integration test of 100 approvals can fail on a slow machine |
 | [ACC-1](#acc-1) | — | accepted | Domain services are in-memory |
 | [ACC-2](#acc-2) | — | accepted | `NexusOps.Server` and `frontend/` are scaffold |
 
@@ -1115,7 +1118,9 @@ Not done, by design: a lost execution is reported, not repaired ([REL-1](#rel-1)
 ---
 
 ### REL-13
-**A notification that cannot be read is discarded.** · `low` · `accepted`
+**A notification that could not be read was discarded.** · `low` · `fixed-in-#187`
+
+*Fixed in #187 (feature 039, `specs/039-notification-service/`). The entry below describes the defect as it stood at `036c0bf`.*
 
 *Added in the ninth pass (2026-12-23, against `036c0bf`), from feature 006's task T082, which was left
 undone on purpose. Read from the code, not reproduced.*
@@ -1144,11 +1149,22 @@ different arguments, so an upgraded volume would stop the service. Log the messa
 to the log, and the action's record stays right without it. **Reopen if** notifications are really sent, or
 another service starts to publish them.
 
+**Fix (#187).** The service copies a notification it cannot read, unchanged, to `notification-service.notification-requested_error`, and
+acknowledges the original only after the broker has confirmed the copy. It does this itself, because trials showed that a rule in the broker
+loses the message without a sign when the target queue is missing. The log names the reason, the message ID and, if they can be read, the action's
+reference and order, never the content. README.md says how to look at, return and remove kept notifications. One gap was larger than
+described above: a notification with a missing value was logged as if it were fine.
+
+**Residual risk.** Only the log and the queue tell of a kept notification, and nothing limits their number or age. If the acknowledgement
+is lost with the connection, a notification is kept twice.
+
 ---
 
 ### REL-14
-**`notification-service` can stop without a sign, or crash, when the broker cancels or refuses it.** · `low` ·
-`accepted`
+**`notification-service` could stop without a sign, or crash, when the broker cancelled or refused it.** · `low` ·
+`fixed-in-#187`
+
+*Fixed in #187 (feature 039, `specs/039-notification-service/`). The entry below describes the defect as it stood at `fea3b76`.*
 
 *Added in the tenth pass (2026-12-23, against `fea3b76`), found while checking feature 028's checklist
 (CHK015, CHK017). Both cases were reproduced with the real service on a separate `rabbitmq:4.3-management`
@@ -1179,6 +1195,14 @@ again. The service has no tests ([QUA-5](#qua-5)), so the fix needs its first on
 **Accepted (2026-12-23).** Not needed for a demo, because a notification is only a simulated email, written to
 the log, and neither case happens in the normal setup. **Reopen if** notifications are really sent. Fix it
 together with [REL-13](#rel-13).
+
+**Fix (#187).** One loop handles every refusal, cancelled subscription and lost connection, at any step of the setup and while receiving. It logs
+the step or the cause, closes the old connection, and sets everything up again after a growing delay. `/health` is `200` only while the service
+receives. Live, on the same data before and after: a deleted queue left the old service healthy and deaf, and the new one received again
+within 3 s; a refused declaration ended the old process, and the new one received 28 s after the right was back.
+
+**Residual risk.** The tests raise the events that one version of the broker and of amqplib raised in trials. A new version may behave
+differently.
 
 ---
 
@@ -1355,7 +1379,9 @@ raised, or a conversation loses context it needed.
 ---
 
 ### QUA-5
-**`notification-service` and `frontend` have no tests.** · `low` · `accepted`
+**`notification-service` and `frontend` had no tests.** · `low` · `fixed-in-#187`, `frontend/` left to [ACC-2](#acc-2)
+
+*Fixed in #187 (feature 039, `specs/039-notification-service/`). The entry below describes the defect as it stood at `6fa6874`.*
 
 Neither `package.json` defines a `test` script — `notification-service` has `start`, `dev`,
 `typecheck`; `frontend` has `dev`, `build`, `typecheck`, `lint`, `preview`. CI type-checks and lints
@@ -1376,6 +1402,12 @@ Frontend tests can reasonably wait until it stops being scaffold (ACC-2).
 email, and `frontend/` is scaffold ([ACC-2](#acc-2)). In feature 030's live run the service logged the
 right outcome for every action checked. Malformed messages and reconnecting still have no automated
 test. **Reopen if** the service sends real notifications, or the frontend becomes a real UI.
+
+**Fix (#187).** 99 tests with `node:test`, no new package and no broker. CI runs them on every pull request. They cover reading, keeping, every step
+of the setup, the delays with a faked clock, and `/health`. A .NET test compares the captured message that they read with what MassTransit
+writes, so a renamed field fails. Undoing any one of the 15 fixes made at least one test fail.
+
+**What remains.** `frontend/` still has no tests, because it is scaffold. That belongs to [ACC-2](#acc-2) and has no entry of its own.
 
 ---
 
@@ -1730,7 +1762,9 @@ orders without one, with refunds and cancellations made since the start. At most
 ---
 
 ### QUA-14
-**One seed order names a product that does not match its SKU.** · `low` · `open`
+**One seed order named a product that did not match its SKU.** · `low` · `fixed-in-#187`
+
+*Fixed in #187 (feature 039, `specs/039-notification-service/`). The entry below describes the defect as it stood at `890bdd1`.*
 
 *Added in the eleventh pass (2026-12-24, against `890bdd1`). The agent reported it in feature 037's live evaluation.*
 
@@ -1741,6 +1775,30 @@ product and inventory services that SKU is "Noise Cancelling Earbuds", at 179.99
 
 **Proposed fix.** Make the order line and the total agree with the product, and add a test that compares every seed order line with the
 product and inventory records.
+
+**Effort.** Very small.
+
+**Fix (#187).** The order was corrected, not the product: two units of "Noise Cancelling Earbuds" at 179.99, 359.98 in total. A test
+compares the name and price of every seed order line with the product and inventory records, and every total with its lines.
+
+---
+
+### QUA-15
+**The integration test of 100 approvals can fail on a slow machine.** · `low` · `open`
+
+*Added in the twelfth pass (2026-12-24, against `d0310bd`). It happened once during feature 039.*
+
+`HundredApprovalsAtTheirDeadline_EachEndsOneWay_WithOneNotification` (`NexusOps.IntegrationTests/ApprovalLifecycleTests.cs`) sends each
+approval between 500 ms before its action's deadline and 500 ms after it. Besides consistent results, it wants at least one approval and
+at least one expiry to win. If the orchestrator needs more than 500 ms for an approval, every action expires and the test fails, although the
+system did nothing wrong. It failed that way once: 100 of 100 expired, all consistently, while two builds ran on the same computer. Run
+alone, it passed. The load is the likely cause, not a proven one.
+
+**Impact.** The `integration-tests` job on `master` can turn red without a fault. Such a job is soon ignored, and this is the only one that
+uses the real message bus.
+
+**Proposed fix.** Make the two sides safe by construction: send a few approvals several seconds before their deadlines and a few well after
+them, and keep the present spread for the rest. Do not drop the condition, because it shows that the race took place.
 
 **Effort.** Very small.
 
@@ -2006,3 +2064,10 @@ This pass also:
 
 One of the tenth pass's minor points is settled too: the agent is now told to say how it read an ambiguous question. Nothing else was
 re-verified.
+
+**Twelfth pass (2026-12-24, against `d0310bd`).** The second of the four features, feature 039, merged as #187. So [REL-13](#rel-13),
+[REL-14](#rel-14) and [QUA-5](#qua-5) move from `accepted` to `fixed-in-#187`, and [QUA-14](#qua-14) from `open`. QUA-5's part about
+`frontend/` is left to [ACC-2](#acc-2). Their bodies still describe the defects as they stood.
+
+This pass also registers [QUA-15](#qua-15) (`low`, a test that can fail on a slow machine), which is `open`, and notes the result beside
+feature 006's T082 and feature 028's CHK015 and CHK017, where REL-13 and REL-14 came from. Nothing else was re-verified.

@@ -235,7 +235,7 @@
 
 **Purpose**: Final checks spanning every story above.
 
-- [ ] T082 [P] Confirm dead-letter (`_error`) queue behavior for `notification-service`'s own queue and for the mutation-bearing legs by forcing a poison message in a local test, and note the observed behavior in this feature's completion notes (Constitution IV reliability requirement)
+- [X] T082 [P] Confirm dead-letter (`_error`) queue behavior for `notification-service`'s own queue and for the mutation-bearing legs by forcing a poison message in a local test, and note the observed behavior in this feature's completion notes (Constitution IV reliability requirement) *(Done later: feature 030 (#177) for the .NET services, feature 039 (#187) for `notification-service`, both live and with automated tests. ISSUES.md REL-13.)*
 - [X] T083 Run `dotnet test` and confirm every existing test (feature 001/005) plus every new `NexusOps.Tests/WorkflowOrchestrator/OrderAction*` test passes, with zero regressions
 - [X] T084 Run all `quickstart.md` verification steps end-to-end via `dotnet run --project NexusOps.AppHost`, including the Notification Service local-development section
 - [X] T085 Update `CLAUDE.md`'s Current Build State to describe `OrderActionSaga`, the two new tools, the approval endpoints, and `notification-service`, following the same level of detail as the existing feature 005 entry — this is this feature's own responsibility once the tasks above are implemented, matching 005's `tasks.md` precedent that this step belongs to the implementation phase, not task generation
