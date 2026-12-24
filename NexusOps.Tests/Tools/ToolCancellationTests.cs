@@ -1,3 +1,5 @@
+using NexusOps.AgentHost.Messaging;
+using Microsoft.Extensions.Options;
 using System.Net;
 using System.Reflection;
 using MassTransit;
@@ -55,7 +57,7 @@ public class ToolCancellationTests
         var handler = new BlockingHandler();
         var factory = new StubFactory(handler);
         return (
-            new OrderTools(factory, new NotUsedClientFactory(), new CallerContext(), NullLogger<OrderTools>.Instance),
+            new OrderTools(factory, new NotUsedClientFactory(), new CallerContext(), Options.Create(new RequestTimeoutOptions()), NullLogger<OrderTools>.Instance),
             new InventoryTools(factory, NullLogger<InventoryTools>.Instance),
             new ProductTools(factory, NullLogger<ProductTools>.Instance),
             handler);

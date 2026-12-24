@@ -4,6 +4,7 @@ using Microsoft.Extensions.Options;
 using NexusOps.AgentHost.Authentication;
 using NexusOps.AgentHost.Configuration;
 using NexusOps.AgentHost.Guardrails;
+using NexusOps.AgentHost.Model;
 using NexusOps.Contracts.Dtos;
 using NexusOps.Contracts.Identity;
 
@@ -69,7 +70,7 @@ public sealed class AgentService : IAgentService
             toolsInvoked = ExtractToolsInvoked(agentResponse.Messages);
             pendingApprovals = _approvalReader.Read(agentResponse.Messages);
             // 018 FR-006: charge the daily budget for a call that has now been paid for.
-            await _tokenBudget.RecordAsync(TokensCharged(agentResponse.Usage, messages, responseText));
+            await _tokenBudget.RecordAsync(TokensCharged(agentResponse.Usage, messages, responseText), owner);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -79,14 +80,21 @@ public sealed class AgentService : IAgentService
             // mid-flight can be billed and reports no usage; leaving it uncharged would let a client
             // spend tokens past the daily budget by disconnecting. Over-charging a call that never
             // reached the provider is the safe direction for a budget that fails closed.
-            await _tokenBudget.RecordAsync(EstimateTokens(InputChars(messages)));
+            await _tokenBudget.RecordAsync(EstimateTokens(InputChars(messages)), owner);
             throw;
         }
         catch (Exception ex)
         {
+            // 043 FR-009: one line for each failed call to the model, with the token of the conversation.
+            // Never the exception itself: see ModelCallException.
+            if (ex is ModelCallException { Failure: var failure })
+            {
+                ModelLog.Failed(_logger, failure, SessionLogToken.For(activeSessionId));
+            }
+
             // 018 research D5: a failed provider call can still be billed and reports no usage, so
             // it is charged an estimate of its input rather than nothing.
-            await _tokenBudget.RecordAsync(EstimateTokens(InputChars(messages)));
+            await _tokenBudget.RecordAsync(EstimateTokens(InputChars(messages)), owner);
 
             // 002 FR-005: persist the user turn even when the agent fails; do not persist a failed
             // assistant turn. The session ID travels with the exception so the caller receives the

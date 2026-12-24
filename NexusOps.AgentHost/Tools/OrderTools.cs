@@ -1,5 +1,7 @@
 using MassTransit;
+using Microsoft.Extensions.Options;
 using NexusOps.AgentHost.Authentication;
+using NexusOps.AgentHost.Messaging;
 using NexusOps.Contracts;
 using NexusOps.Contracts.Dtos;
 using NexusOps.Contracts.Messages;
@@ -18,23 +20,13 @@ public sealed class OrderTools(
     // The caller of the chat turn in progress. The mutation tools attribute a request to it and to
     // nothing else: a tool argument comes from the model, and an identity must never (feature 025, D8).
     ICallerContext callerContext,
+    IOptions<RequestTimeoutOptions> timeouts,
     ILogger<OrderTools> logger)
 {
-    // InvestigationFanOutConsumer's own per-source timeout is 5s (order lookup, then inventory and
-    // product in parallel) -- worst case that's 5s + 5s = 10s if the order lookup itself is slow and
-    // one of the parallel legs also times out. This must exceed that worst case, not just the 5s
-    // single-leg figure: an 8s client timeout would let the caller see "investigation timed out"
-    // for a case the saga was about to answer correctly with a Degraded result.
-    private static readonly TimeSpan RootCauseBound = TimeSpan.FromSeconds(12);
-    private static readonly RequestTimeout RootCauseTimeout = RequestTimeout.After(s: (int)RootCauseBound.TotalSeconds);
-
-    // Covers validation's own 5s per-leg timeout plus transit/serialization headroom
-    // (contracts/saga-message-contracts.md's Timeout Budget table, Leg 1). Widened from an initial
-    // 8s after live verification observed an occasional spurious timeout under host load with no
-    // corresponding broker backlog -- the same "size above the true worst case, not a single leg's
-    // figure" correction 005's research.md Decision 2 made for its own root-cause timeout.
-    private static readonly TimeSpan ActionRequestBound = TimeSpan.FromSeconds(10);
-    private static readonly RequestTimeout ActionRequestTimeout = RequestTimeout.After(s: (int)ActionRequestBound.TotalSeconds);
+    // Feature 043: the times are settings, and the start is refused if one is not longer than what the
+    // orchestrator may take for the request.
+    private readonly TimeSpan _investigationWait = TimeSpan.FromSeconds(timeouts.Value.InvestigationSeconds);
+    private readonly TimeSpan _actionRequestWait = TimeSpan.FromSeconds(timeouts.Value.ActionRequestSeconds);
 
     private const string UnattributedRequest = "The request could not be attributed to a caller, so it was not sent.";
 
@@ -144,9 +136,9 @@ public sealed class OrderTools(
     {
         try
         {
-            var rootCauseClient = clientFactory.CreateRequestClient<InvestigateOrderRootCause>(RootCauseTimeout);
+            var rootCauseClient = clientFactory.CreateRequestClient<InvestigateOrderRootCause>();
             var response = await rootCauseClient.GetBoundedResponse<InvestigateOrderRootCause, RootCauseInvestigationResult>(
-                new InvestigateOrderRootCause(orderId), RootCauseBound, cancellationToken);
+                new InvestigateOrderRootCause(orderId), _investigationWait, cancellationToken);
 
             var result = response.Message;
 
@@ -186,9 +178,9 @@ public sealed class OrderTools(
 
         try
         {
-            var client = clientFactory.CreateRequestClient<RequestOrderRefund>(ActionRequestTimeout);
+            var client = clientFactory.CreateRequestClient<RequestOrderRefund>();
             var response = await client.GetBoundedResponse<RequestOrderRefund, OrderActionRequestResult>(
-                new RequestOrderRefund(orderId, amount, reason, caller), ActionRequestBound, cancellationToken);
+                new RequestOrderRefund(orderId, amount, reason, caller), _actionRequestWait, cancellationToken);
 
             return response.Message.Status switch
             {
@@ -228,9 +220,9 @@ public sealed class OrderTools(
 
         try
         {
-            var client = clientFactory.CreateRequestClient<RequestOrderCancellation>(ActionRequestTimeout);
+            var client = clientFactory.CreateRequestClient<RequestOrderCancellation>();
             var response = await client.GetBoundedResponse<RequestOrderCancellation, OrderActionRequestResult>(
-                new RequestOrderCancellation(orderId, reason, caller), ActionRequestBound, cancellationToken);
+                new RequestOrderCancellation(orderId, reason, caller), _actionRequestWait, cancellationToken);
 
             return response.Message.Status switch
             {

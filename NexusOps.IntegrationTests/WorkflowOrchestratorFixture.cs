@@ -6,6 +6,7 @@ using System.Security.Cryptography;
 using MassTransit;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging.Abstractions;
 using NexusOps.Contracts.Bus;
 using NexusOps.Contracts.Dtos;
 using NexusOps.Contracts.Messages;
@@ -96,6 +97,9 @@ public sealed class WorkflowOrchestratorFixture : IAsyncLifetime
 
     /// <summary>How often the orchestrator under test looks for old records (feature 041). The retention times are the defaults, 30 and 7 days, so no other test's records are ever old enough.</summary>
     public const int CleanupIntervalSeconds = 2;
+
+    /// <summary>The arguments that the AppHost gives to <c>redis</c>, which this suite does not start.</summary>
+    public IReadOnlyList<string> RedisArguments { get; private set; } = [];
 
     private DistributedApplication _app = null!;
     private IHost _busHost = null!;
@@ -348,6 +352,13 @@ public sealed class WorkflowOrchestratorFixture : IAsyncLifetime
                 appHost.Configuration[$"Parameters:rabbitmq-{participant}-password"] =
                     Convert.ToHexString(RandomNumberGenerator.GetBytes(16));
             }
+
+            // Redis is removed below, so what the AppHost starts it with is read here (feature 043).
+            var redis = await ExecutionConfigurationBuilder
+                .Create(appHost.Resources.Single(r => r.Name == "redis"))
+                .WithArgumentsConfig()
+                .BuildAsync(new DistributedApplicationExecutionContext(DistributedApplicationOperation.Run), NullLogger.Instance);
+            RedisArguments = [.. redis.Arguments.Select(argument => argument.Value)];
 
             foreach (var name in ResourcesToRemove)
             {

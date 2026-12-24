@@ -1,4 +1,6 @@
 using MassTransit;
+using Microsoft.Extensions.Options;
+using NexusOps.Contracts.Configuration;
 using NexusOps.Contracts.Dtos;
 using NexusOps.Contracts.Messages;
 
@@ -14,9 +16,10 @@ namespace NexusOps.WorkflowOrchestrator.OrderInvestigation;
 public sealed class InvestigationFanOutConsumer(
     IRequestClient<RequestOrderFinding> orderClient,
     IRequestClient<RequestInventoryFinding> inventoryClient,
-    IRequestClient<RequestProductFinding> productClient) : IConsumer<BeginInvestigationFanOut>
+    IRequestClient<RequestProductFinding> productClient,
+    IOptions<StepTimeoutOptions> steps) : IConsumer<BeginInvestigationFanOut>
 {
-    private static readonly RequestTimeout PerSourceTimeout = RequestTimeout.After(s: 5);
+    private readonly RequestTimeout _perSourceTimeout = RequestTimeout.After(s: steps.Value.InvestigationSourceSeconds);
 
     public async Task Consume(ConsumeContext<BeginInvestigationFanOut> context)
     {
@@ -62,7 +65,7 @@ public sealed class InvestigationFanOutConsumer(
         try
         {
             var response = await orderClient.GetResponse<OrderFindingReported>(
-                new RequestOrderFinding(correlationId, orderId), cancellationToken, PerSourceTimeout);
+                new RequestOrderFinding(correlationId, orderId), cancellationToken, _perSourceTimeout);
             return response.Message;
         }
         catch (RequestTimeoutException)
@@ -80,7 +83,7 @@ public sealed class InvestigationFanOutConsumer(
         try
         {
             var response = await inventoryClient.GetResponse<InventoryFindingReported>(
-                new RequestInventoryFinding(correlationId, skus), cancellationToken, PerSourceTimeout);
+                new RequestInventoryFinding(correlationId, skus), cancellationToken, _perSourceTimeout);
             return response.Message;
         }
         catch (RequestTimeoutException)
@@ -98,7 +101,7 @@ public sealed class InvestigationFanOutConsumer(
         try
         {
             var response = await productClient.GetResponse<ProductFindingReported>(
-                new RequestProductFinding(correlationId, skus), cancellationToken, PerSourceTimeout);
+                new RequestProductFinding(correlationId, skus), cancellationToken, _perSourceTimeout);
             return response.Message;
         }
         catch (RequestTimeoutException)

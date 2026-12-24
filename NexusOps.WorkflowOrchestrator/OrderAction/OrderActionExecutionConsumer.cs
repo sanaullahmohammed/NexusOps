@@ -1,4 +1,6 @@
 using MassTransit;
+using Microsoft.Extensions.Options;
+using NexusOps.Contracts.Configuration;
 using NexusOps.Contracts.Dtos;
 using NexusOps.Contracts.Messages;
 
@@ -12,28 +14,23 @@ namespace NexusOps.WorkflowOrchestrator.OrderAction;
 /// <see cref="BeginOrderActionExecution"/>, backed by the saga's transactional outbox (research.md
 /// Decision 6), and each leg recognises a replay by the action's reference (feature 030).
 /// <para>
-/// Each leg is asked once, under one 5 s bound, and its result is classed (feature 030, D5) by one
+/// Each leg is asked once, under one bound (<c>StepTimeouts:ExecutionStepSeconds</c>), and its result is classed (feature 030, D5) by one
 /// rule: a response is an answer; a <see cref="RequestFaultException"/> is a confirmed failure, since
 /// a domain consumer faults only before it applies anything; a timeout, or any other exception while
 /// sending or waiting, is unconfirmed. The consume's own cancellation is not classed: it is rethrown,
 /// so that the message is redelivered and the legs replay. The result maps to an outcome, and an
 /// outcome the workflow cannot confirm is <see cref="OrderActionExecutionOutcome.RequiresReconciliation"/>
 /// with a reason, never a claim that a change or a reversal happened when it was not confirmed. The
-/// worst case is three legs of 5 s, so 15 s.
+/// worst case is three legs, one after the other.
 /// </para>
 /// </summary>
 public sealed class OrderActionExecutionConsumer(
     IRequestClient<ExecuteOrderMutation> orderMutationClient,
     IRequestClient<ExecuteInventoryRestock> inventoryRestockClient,
-    IRequestClient<CompensateOrderMutation> compensateClient) : IConsumer<BeginOrderActionExecution>
+    IRequestClient<CompensateOrderMutation> compensateClient,
+    IOptions<StepTimeoutOptions> steps) : IConsumer<BeginOrderActionExecution>
 {
-    /// <summary>The longest one leg is awaited.</summary>
-    public static readonly TimeSpan LegTimeout = TimeSpan.FromSeconds(5);
-
-    /// <summary>The most legs one execution asks: the order, the stock, and a reversal.</summary>
-    public const int MaxLegs = 3;
-
-    private static readonly RequestTimeout PerLegTimeout = RequestTimeout.After(s: (int)LegTimeout.TotalSeconds);
+    private readonly RequestTimeout _perLegTimeout = RequestTimeout.After(s: steps.Value.ExecutionStepSeconds);
 
     private const string OrderService = "order service";
     private const string InventoryService = "inventory service";
@@ -164,14 +161,14 @@ public sealed class OrderActionExecutionConsumer(
     /// a timeout; any other exception reads "the request to the {service} could not be completed",
     /// without the exception's own text, which can carry addresses.
     /// </summary>
-    private static async Task<Leg<TResponse>> AskAsync<TRequest, TResponse>(
+    private async Task<Leg<TResponse>> AskAsync<TRequest, TResponse>(
         IRequestClient<TRequest> client, TRequest request, string service, string timeoutWhy, CancellationToken cancellationToken)
         where TRequest : class
         where TResponse : class
     {
         try
         {
-            var response = await client.GetResponse<TResponse>(request, cancellationToken, PerLegTimeout);
+            var response = await client.GetResponse<TResponse>(request, cancellationToken, _perLegTimeout);
             return new Leg<TResponse>(LegClass.Answered, response.Message, null);
         }
         catch (RequestFaultException)

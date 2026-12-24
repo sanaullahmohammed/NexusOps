@@ -18,6 +18,7 @@ public sealed class ChatGuardrailMetrics
         public const string PerCaller = "per_caller";
         public const string Concurrency = "concurrency";
         public const string DailyBudget = "daily_budget";
+        public const string CallerDailyBudget = "caller_daily_budget";
     }
 
     private readonly Meter _meter;

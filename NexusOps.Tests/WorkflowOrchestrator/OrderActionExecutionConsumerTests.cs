@@ -1,3 +1,5 @@
+using NexusOps.Contracts.Configuration;
+using Microsoft.Extensions.Options;
 using System.Diagnostics;
 using System.Reflection;
 using MassTransit;
@@ -460,7 +462,7 @@ public sealed class OrderActionExecutionConsumerTests
     {
         var consumer = new OA.OrderActionExecutionConsumer(
             FakeRequestClient.Throwing<ExecuteOrderMutation>(new InvalidOperationException("socket closed")),
-            RestockRefuses(), NoReversal());
+            RestockRefuses(), NoReversal(), Options.Create(new StepTimeoutOptions()));
         var (context, state) = ContextProxy.Create(Cancellation);
 
         await consumer.Consume(context);
@@ -477,7 +479,7 @@ public sealed class OrderActionExecutionConsumerTests
     public async Task AnotherExceptionOnTheRestockLeg_IsUnconfirmed_AndSendsNoReversal()
     {
         var consumer = new OA.OrderActionExecutionConsumer(
-            OrderAnswers(), FakeRequestClient.Throwing<ExecuteInventoryRestock>(new InvalidOperationException("socket closed")), NoReversal());
+            OrderAnswers(), FakeRequestClient.Throwing<ExecuteInventoryRestock>(new InvalidOperationException("socket closed")), NoReversal(), Options.Create(new StepTimeoutOptions()));
         var (context, state) = ContextProxy.Create(Cancellation);
 
         await consumer.Consume(context);
@@ -492,7 +494,7 @@ public sealed class OrderActionExecutionConsumerTests
     public async Task AnotherExceptionOnTheReversal_IsUnconfirmed()
     {
         var consumer = new OA.OrderActionExecutionConsumer(
-            OrderAnswers(), RestockRefuses(), FakeRequestClient.Throwing<CompensateOrderMutation>(new InvalidOperationException("socket closed")));
+            OrderAnswers(), RestockRefuses(), FakeRequestClient.Throwing<CompensateOrderMutation>(new InvalidOperationException("socket closed")), Options.Create(new StepTimeoutOptions()));
         var (context, state) = ContextProxy.Create(Cancellation);
 
         await consumer.Consume(context);
@@ -510,7 +512,7 @@ public sealed class OrderActionExecutionConsumerTests
         await cancelled.CancelAsync();
         var consumer = new OA.OrderActionExecutionConsumer(
             FakeRequestClient.Throwing<ExecuteOrderMutation>(new OperationCanceledException(cancelled.Token)),
-            RestockRefuses(), NoReversal());
+            RestockRefuses(), NoReversal(), Options.Create(new StepTimeoutOptions()));
         var (context, state) = ContextProxy.Create(Cancellation, cancelled.Token);
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => consumer.Consume(context));

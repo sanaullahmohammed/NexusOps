@@ -167,9 +167,11 @@ public sealed class NoOpDailyTokenBudget : IDailyTokenBudget
 {
     public static readonly NoOpDailyTokenBudget Instance = new();
 
+    public Task WarmUpAsync(CancellationToken cancellationToken) => Task.CompletedTask;
     public bool IsExhausted() => false;
-    public Task RefreshIfStaleAsync() => Task.CompletedTask;
-    public Task RecordAsync(long tokens) => Task.CompletedTask;
+    public bool IsCallerExhausted(SessionOwner caller) => false;
+    public Task RefreshIfStaleAsync(SessionOwner? caller) => Task.CompletedTask;
+    public Task RecordAsync(long tokens, SessionOwner caller) => Task.CompletedTask;
     public long TotalToday => 0;
     public int SecondsUntilReset() => 1;
 }
@@ -179,11 +181,17 @@ public sealed class RecordingDailyTokenBudget : IDailyTokenBudget
 {
     public List<long> Charges { get; } = [];
 
+    /// <summary>The caller of each charge, in the same order (feature 043).</summary>
+    public List<SessionOwner> ChargedTo { get; } = [];
+
+    public Task WarmUpAsync(CancellationToken cancellationToken) => Task.CompletedTask;
     public bool IsExhausted() => false;
-    public Task RefreshIfStaleAsync() => Task.CompletedTask;
-    public Task RecordAsync(long tokens)
+    public bool IsCallerExhausted(SessionOwner caller) => false;
+    public Task RefreshIfStaleAsync(SessionOwner? caller) => Task.CompletedTask;
+    public Task RecordAsync(long tokens, SessionOwner caller)
     {
         Charges.Add(tokens);
+        ChargedTo.Add(caller);
         return Task.CompletedTask;
     }
     public long TotalToday => Charges.Sum();

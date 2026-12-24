@@ -8,6 +8,7 @@ using Microsoft.AspNetCore.Hosting.Server.Features;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using NexusOps.AgentHost.Authentication;
 using NexusOps.AgentHost.Endpoints;
@@ -48,7 +49,8 @@ public sealed class ChatGuardrailTestHost : IAsyncDisposable
         DateTimeOffset? now = null,
         FakeTokenTallyStore? tally = null,
         Action<ILoggingBuilder>? logging = null,
-        Action<IServiceCollection>? services = null)
+        Action<IServiceCollection>? services = null,
+        Action<WebApplication>? map = null)
     {
         var builder = WebApplication.CreateSlimBuilder();
         // Hermetic: no appsettings or environment variables, only the test's settings. The URL is
@@ -83,7 +85,16 @@ public sealed class ChatGuardrailTestHost : IAsyncDisposable
         app.MapChatEndpoints();
         app.MapGet("/ping", () => "pong");
         app.MapGet("/address", (HttpContext context) => context.Connection.RemoteIpAddress?.ToString());
+        map?.Invoke(app);
         await app.StartAsync();
+
+        // The first write at the start (feature 043) belongs to no test. With a store that is down from the
+        // beginning it takes 5 s, and the test is about just that.
+        if (!tally.Failing && !tally.Hanging && tally.BeforeReply is null && app.Services.GetRequiredService<ITokenTallyStore>() == tally)
+        {
+            await app.Services.GetServices<IHostedService>().OfType<TallyWarmUp>().Single().ExecuteTask!;
+            tally.Published.Clear();
+        }
 
         var address = app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.First();
         var http = new HttpClient { BaseAddress = new Uri(address) };
@@ -192,17 +203,23 @@ public sealed class FakeChatAgentService : IAgentService
     }
 }
 
-/// <summary>An in-memory <see cref="ITokenTallyStore"/> that can be made to fail or hang.</summary>
+/// <summary>
+/// An in-memory <see cref="ITokenTallyStore"/> that keeps counts like the Redis script, and can be made
+/// to fail, hang, answer late or lose its data.
+/// </summary>
 public sealed class FakeTokenTallyStore : ITokenTallyStore
 {
-    /// <summary>The field <see cref="Set"/> writes, standing for every other AgentHost instance.</summary>
+    /// <summary>The field <see cref="Set(DateOnly, long)"/> writes, standing for every other AgentHost instance.</summary>
     public const string OtherInstances = "other-instances";
 
-    private readonly Dictionary<DateOnly, Dictionary<string, long>> _days = [];
+    private readonly Dictionary<string, Dictionary<string, long>> _hashes = [];
     private readonly Lock _lock = new();
 
     /// <summary>When true, every call throws, simulating an unreachable Redis.</summary>
     public bool Failing { get; set; }
+
+    /// <summary>When set, only the calls for a caller's own count throw (feature 043).</summary>
+    public bool FailingForCallers { get; set; }
 
     /// <summary>
     /// When true, every call stalls for <see cref="HangFor"/> and then still applies, like a command
@@ -212,49 +229,100 @@ public sealed class FakeTokenTallyStore : ITokenTallyStore
 
     public TimeSpan HangFor { get; set; } = TimeSpan.FromSeconds(10);
 
-    /// <summary>Every instance total a successful publish sent, in order.</summary>
+    /// <summary>Runs after a write was applied and before its reply arrives, with the caller of the key (feature 043).</summary>
+    public Func<SessionOwner?, Task>? BeforeReply { get; set; }
+
+    /// <summary>Every instance total a successful publish sent for the shared count, in order.</summary>
     public List<long> Published { get; } = [];
+
+    /// <summary>Every successful publish for a caller's own count, in order (feature 043).</summary>
+    public List<(string Caller, long Total)> PublishedForCallers { get; } = [];
 
     public int PublishCount
     {
         get { lock (_lock) { return Published.Count; } }
     }
 
+    public int CallerPublishCount
+    {
+        get { lock (_lock) { return PublishedForCallers.Count; } }
+    }
+
     public void Set(DateOnly day, long total)
     {
-        lock (_lock) { Fields(day)[OtherInstances] = total; }
+        lock (_lock) { Fields(day, null)[OtherInstances] = total; }
     }
 
-    public long Total(DateOnly day)
+    /// <summary>What the other instances charged to <paramref name="caller"/>.</summary>
+    public void Set(DateOnly day, SessionOwner caller, long total)
     {
-        lock (_lock) { return _days.TryGetValue(day, out var fields) ? fields.Values.Sum() : 0; }
+        lock (_lock) { Fields(day, caller)[OtherInstances] = total; }
     }
 
-    public async Task<TallyReading> PublishAsync(DateOnly day, string instance, long instanceTotal, CancellationToken cancellationToken = default)
+    public long Total(DateOnly day, SessionOwner? caller = null)
+    {
+        lock (_lock) { return _hashes.TryGetValue(Key(day, caller), out var fields) ? fields.Values.Sum() : 0; }
+    }
+
+    /// <summary>Everything the store holds, as text: the keys and the field names.</summary>
+    public string Contents()
+    {
+        lock (_lock) { return string.Join('\n', _hashes.Select(h => h.Key + " " + string.Join(' ', h.Value.Keys))); }
+    }
+
+    /// <summary>A Redis that ended without saving: every count is gone.</summary>
+    public void LoseEverything()
+    {
+        lock (_lock) { _hashes.Clear(); }
+    }
+
+    public Task ConnectAsync() => Task.CompletedTask;
+
+    public async Task<TallyReading> PublishAsync(DateOnly day, SessionOwner? caller, string instance, long instanceTotal, CancellationToken cancellationToken = default)
     {
         if (Hanging)
         {
             await Task.Delay(HangFor, cancellationToken);
         }
-        if (Failing)
+        if (Failing || (FailingForCallers && caller is not null))
         {
             throw new InvalidOperationException("simulated Redis outage");
         }
+        TallyReading reading;
         lock (_lock)
         {
-            Published.Add(instanceTotal);
-            var fields = Fields(day);
-            var stored = Math.Max(fields.GetValueOrDefault(instance), instanceTotal);
-            fields[instance] = stored;
-            return new TallyReading(fields.Values.Sum(), stored);
+            if (caller is null)
+            {
+                Published.Add(instanceTotal);
+            }
+            else
+            {
+                PublishedForCallers.Add((caller.ToString(), instanceTotal));
+            }
+            var fields = Fields(day, caller);
+            var found = fields.GetValueOrDefault(instance);
+            var stored = Math.Max(found, instanceTotal);
+            if (stored > 0)
+            {
+                fields[instance] = stored;
+            }
+            reading = new TallyReading(fields.Values.Sum(), stored, found);
         }
+        if (BeforeReply is { } hold)
+        {
+            await hold(caller);
+        }
+        return reading;
     }
 
-    private Dictionary<string, long> Fields(DateOnly day)
+    private static string Key(DateOnly day, SessionOwner? caller) => RedisTokenTallyStore.KeyFor(day, caller).ToString();
+
+    private Dictionary<string, long> Fields(DateOnly day, SessionOwner? caller)
     {
-        if (!_days.TryGetValue(day, out var fields))
+        var key = Key(day, caller);
+        if (!_hashes.TryGetValue(key, out var fields))
         {
-            _days[day] = fields = [];
+            _hashes[key] = fields = [];
         }
         return fields;
     }

@@ -184,6 +184,10 @@ appends when it is missing. The model must be available on that API.
 `AzureAI:ReasoningEffort` is optional: `None`, `Low`, `Medium`, `High` or `ExtraHigh`. Without it the model's own default
 applies. Tools work with every effort the model supports. AgentHost asks the provider not to store the responses.
 
+`AzureAI:CallTimeoutSeconds` is the longest that one call to the model may take, with the client's own repeats: 45 by default, 5–600.
+A chat with tools makes several calls, and each has this limit. Raise it if you use a high reasoning effort: a longer answer than that now ends as a
+`500`. See [When the AI model fails](#when-the-ai-model-fails).
+
 **Rolling back:** some models, such as `gpt-6-luna`, refuse tools with reasoning on the older Chat Completions API. An AgentHost from
 before feature 037 then answers every chat with a `500`. Change the model first.
 
@@ -277,6 +281,26 @@ On **Entra ID**, set `CallerAuthentication:SubjectClaimType` to `oid`: Entra's `
 
 Both sections are validated at startup, and AgentHost stops with every failure named: no audience, neither or both of `Authority` and `SigningKeys`, a non-`https` `Authority`, a malformed signing key, an issuer mismatch, or a blank `CallerAuthentication` key. Values are never echoed.
 
+#### Changing the identity provider
+
+A caller is known by the token's issuer and the subject claim. After a change of either, everybody is a new person to this service. That covers another
+`Authority`, another issuer, and another `SubjectClaimType`. A new signing key at the same issuer changes nobody.
+
+Without care, a person could approve a request that they made under their old identity. The service refuses that if the **issuer** changed. If only the
+**subject claim** changed, it cannot notice, so step 3 is what protects you.
+
+1. **Announce it.** Open conversations are lost, and each caller's daily share starts again.
+2. **Stop new requests.** Take the chat role away from everybody at the old provider, or close AgentHost's public address. Tokens that were already issued stay
+   valid until they expire.
+3. **Empty the list.** Approve or reject everything in `GET /api/approvals?status=pending`, until `totalPending` is `0`.
+4. **Switch.** Change the settings, and restart every instance of AgentHost.
+5. **Check.** A token of the old provider gets a `401`, one of the new provider works, and the list is empty.
+6. **If something was left:**
+   - *another issuer:* the list shows `"cannotApprove": "other_provider"`, and nobody can approve it. Reject it, or let it expire;
+   - *the same issuer and another subject claim:* **reject it.** The list shows nothing unusual, and the person who requested it could approve it.
+
+If you accept two issuers at the same time, the same rule holds: requester and approver must come from the same one.
+
 ### Conversation sessions
 
 `POST /api/chat` keeps conversation history in Redis, keyed by `sessionId`. All settings are optional and live under `Session`. Env-var forms are `Session__<Key>`.
@@ -308,17 +332,72 @@ Every `POST /api/chat` is a billed model call, so AgentHost limits how much a ca
 | `MaxPromptLength` | `4000` characters | per request | `400` ValidationProblem on `prompt`, before any session or model work |
 | `PerCallerPermitLimit` / `PerCallerWindowSeconds` | `10` per `60` s | per caller, per instance | `429` "Too many chat requests.", `Retry-After` = time until the window frees |
 | `MaxConcurrentRequests` | `10` | per instance | `429` "The agent is busy.", `Retry-After: 1` |
+| `PerCallerDailyTokenLimit` | half of `DailyTokenLimit` | per caller, shared by all instances via Redis, resets 00:00 UTC | `429` "Your daily share of the model budget is used up.", `Retry-After` = seconds until 00:00 UTC |
 | `DailyTokenLimit` | `1000000` tokens | shared by all instances via Redis, resets 00:00 UTC | `429` "Daily model budget exhausted.", `Retry-After` = seconds until 00:00 UTC |
 | `TrustedProxies` | empty | — | proxy addresses or CIDR networks allowed to set the caller via `X-Forwarded-For` |
 
 Notes:
 
 - **Caller identity.** The allowance is per authenticated identity (the subject and issuer), not per address: two identities on one address have separate allowances, and one identity on two addresses shares one. `TrustedProxies` still decides which sender may set the client address through `X-Forwarded-For`. With the list empty, `X-Forwarded-For` is ignored from every sender, including loopback.
-- **Validation.** Settings are validated at startup. A value of zero or less, or a malformed proxy entry, stops AgentHost and names every offending key.
-- **Daily tally.** The tally is kept in Redis as `nexusops:chat-tokens:<yyyy-MM-dd>`, a hash with one field per AgentHost process. Each field holds that process's cumulative count, so retried writes never count twice. Each call is charged the tokens the provider reports, or an estimate when it reports none. A failed or cancelled call is charged an estimate of its input, so disconnecting mid-call does not escape the budget.
-- **Redis outages.** While Redis is unreachable, each instance keeps counting locally and still enforces the limit; nothing returns 5xx. The local count is added to Redis when it is reachable again.
+- **Validation.** Settings are validated at startup. A value of zero or less, a malformed proxy entry, or a share above `DailyTokenLimit`, stops AgentHost and names every offending key.
+- **One caller's share.** One caller can use up their share and is then refused, while the others go on. Two callers together can still use up the whole budget. For more callers, set a smaller share.
+- **Daily tally.** The tally is kept in Redis as `nexusops:chat-tokens:<yyyy-MM-dd>`, a hash with one field per AgentHost process. Each field holds that process's cumulative count, so retried writes never count twice. Each call is charged the tokens the provider reports, or an estimate when it reports none. A failed or cancelled call is charged an estimate of its input, so disconnecting mid-call does not escape the budget. Each caller has a hash of their own, `nexusops:chat-tokens:<yyyy-MM-dd>:<owner>`. The owner is a digest, not a name. All of them expire within two days.
+- **Redis outages.** While Redis is unreachable, each instance keeps counting locally and still enforces the limit; nothing returns 5xx. The local count is added to Redis when it is reachable again. If Redis comes back without its data, each running instance puts its own counts back. `chat_guardrail.tally_degraded` in the log says that the count is only local. At a start it appears only if the first writes fail for five seconds, counted from the end of the connection attempt, which itself can take 15 seconds.
+- **Redis in production.** The conversations and the counts are only as safe as Redis's own persistence. The AppHost asks for a snapshot one second after a change (`--save 1 1`), so a stop loses at most about the last second. Configure the same or better for your Redis. **Never switch on the append-only file with an argument over existing data:** Redis then starts empty. Switch it on at the running server with `CONFIG SET appendonly yes`, and only then in its configuration.
 - **Scope.** `/health`, `/alive`, session ending and the approval endpoints are not limited.
 - **Observability.** Rejections are logged as `chat_guardrail.rejected` with the guardrail and a hashed caller token (never the prompt or the address), and counted by the `nexusops.chat.guardrail.rejections` metric (tag `guardrail`). `nexusops.chat.tokens` and the `nexusops.chat.tokens.today` gauge show spend on the Aspire dashboard.
+
+### When the AI model fails
+
+The caller gets a `500` that names no reason. The operator learns it in three places:
+- **the log:** `chat.model_failed` with the kind, the provider's status code and a token of the conversation, and `chat.model_recovered` once with the next success. It never holds the prompt or the provider's text;
+- **the metric** `nexusops.chat.model_failures` (tag `kind`) on the meter `NexusOps.AgentHost.Model`;
+- **`GET /health` of AgentHost:** `{"status":"degraded"}`, still with `200`, until a call succeeds or five minutes have passed. The instance stays in use on purpose: approvals and the list work without the model.
+
+| Kind | Meaning | What to do |
+|---|---|---|
+| `refused` | The provider answered with an error | By its status. `401` or `403`: the key. `404`: the deployment's name or the address. `400`: the model does not support a setting, for example `AzureAI:ReasoningEffort`. `429`: the quota, so wait or raise it. `5xx`: the provider's own status page |
+| `prompt_refused` | The provider refused this one prompt, for its content or its length. A warning, and it does not change the health | Nothing. If it happens often, look at what callers ask |
+| `unreachable` | No connection: unknown name, nobody listens, or no secure connection | `AzureAI:Endpoint`, DNS, the firewall, the proxy |
+| `no_answer` | No answer within `AzureAI:CallTimeoutSeconds` | If it happens often, raise the limit or lower the reasoning effort |
+| `broken_off` | The connection ended during the answer | The network between here and the provider |
+| `failed` | The provider marked its answer as failed, or it cannot be read | The provider's status page. If it happens with every chat: does the address speak the Responses API? |
+
+A caller who hangs up is not a failure and is not logged as one. An alert to start with: more than three failures in five minutes, without `prompt_refused`.
+
+The health only knows what real chats have shown. It calls nobody by itself, so right after a start, or on a quiet night, it says `healthy` without knowing.
+
+### Timeouts
+
+The waits for other services can be set. All are optional whole seconds. A value outside its range stops the start and names the key.
+
+| Setting | Default | Valid | Meaning |
+|---|---|---|---|
+| `StepTimeouts:InvestigationSourceSeconds` | `5` | 1–60 | one source of an investigation |
+| `StepTimeouts:RequestCheckSeconds` | `5` | 1–60 | the check of a request before it waits for approval |
+| `StepTimeouts:ExecutionStepSeconds` | `5` | 1–60 | one step of an execution |
+| `RequestTimeouts:InvestigationSeconds` | `12` | 1–300 | the agent's wait for an investigation |
+| `RequestTimeouts:ActionRequestSeconds` | `10` | 1–300 | the agent's wait for a refund or cancellation request |
+| `RequestTimeouts:ApproveSeconds` | `25` | 1–300 | the wait of `/approve` |
+| `RequestTimeouts:RejectSeconds` | `5` | 1–60 | the wait of `/reject` |
+| `RequestTimeouts:ListSeconds` | `5` | 1–60 | the wait of `GET /api/approvals` |
+
+`StepTimeouts` belongs to the orchestrator, and AgentHost reads it too, to check its own waits. **Give both the same values.** Locally, one environment variable for the AppHost reaches both:
+
+```bash
+StepTimeouts__ExecutionStepSeconds=10 RequestTimeouts__ApproveSeconds=40 OrderAction__ExecutionTimeoutSeconds=160 \
+  dotnet run --project NexusOps.AppHost
+```
+
+A wait must be longer than what it waits for. Otherwise the start stops and names both keys:
+
+| Must be longer | Than |
+|---|---|
+| `RequestTimeouts:InvestigationSeconds` and `OrderInvestigation:TimeLimitSeconds` | 2 × `StepTimeouts:InvestigationSourceSeconds` |
+| `RequestTimeouts:ActionRequestSeconds` and `OrderAction:ValidationTimeoutSeconds` | `StepTimeouts:RequestCheckSeconds` |
+| `RequestTimeouts:ApproveSeconds` and `OrderAction:ExecutionTimeoutSeconds` | 3 × `StepTimeouts:ExecutionStepSeconds` |
+
+For `OrderAction:ExecutionTimeoutSeconds`, take more than 15 × the step + 1. That also covers the message's four repeats. With a shorter one, an execution that is still being repeated is recorded as unconfirmed first and corrected later. With a step above 7 seconds, the default of 120 is below that.
 
 ---
 
@@ -458,7 +537,7 @@ curl "http://localhost:<port>/api/approvals?status=pending" -H "Authorization: B
 ```
 
 - There are at most 50 items. `totalPending` counts every waiting action, so a higher number means the list was cut off.
-- `cannotApprove` is null if you can approve the action. `own_request` means that you requested it, so another approver must decide it, though you can still reject it. `requester_unknown` means that no requester is recorded: reject it and request it again.
+- `cannotApprove` is null if you can approve the action. `own_request` means that you requested it, so another approver must decide it, though you can still reject it. `requester_unknown` means that no requester is recorded: reject it and request it again. `other_provider` means that it was requested under [another identity provider](#changing-the-identity-provider): the same applies.
 - `pending` is the only supported status; anything else answers `400`. If the list could not be read, the answer is `504` or `503`, never an empty list.
 - The list shows the requester's display name and the reason of the request, so it needs the approver role. It is not a tool of the AI agent.
 
@@ -475,7 +554,7 @@ The orchestrator's settings for this live under `OrderAction`. All are optional 
 | Setting | Default | Valid | Meaning |
 |---|---|---|---|
 | `ApprovalWindowMinutes` | `1440` (24 h) | 1–43200 | how long an action may wait for a decision. A change applies to actions that start waiting after it |
-| `ExecutionTimeoutSeconds` | `120` | 30–3600 | how long an approved action may go without reporting back. The longest execution, with every retry, takes about 76 s |
+| `ExecutionTimeoutSeconds` | `120` | 30–3600 | how long an approved action may go without reporting back. The longest execution, with every retry, takes about 76 s, or about 15 × [`StepTimeouts:ExecutionStepSeconds`](#timeouts) + 1 |
 | `ValidationTimeoutSeconds` | `30` | 15–600 | the same for the validation of a request |
 | `SweepIntervalSeconds` | `15` | 1–30 | how often deadlines are checked |
 
@@ -657,6 +736,17 @@ Then roll out in this order:
 
 Actions that wait for a decision are not affected. No other service changes. To roll back, put the old orchestrator back first and then, if you want, the old definitions. It works on the new columns, but ends no stuck investigation and cleans up nothing. Removed data does not come back.
 
+**Limits and operations (feature 043).** No setting is needed, and no message or table changes. **Look at these first**, because the new version refuses what the old one allowed:
+- **a caller who uses more than half of the daily budget** is refused for the rest of the day. For one heavy caller, for example a service, set `ChatGuardrails__PerCallerDailyTokenLimit` to the value of `DailyTokenLimit`;
+- **an approver from another issuer than the requester.** If you accept two issuers, or changed the provider while actions were waiting, those actions can only be rejected;
+- **a call to the model that takes longer than 45 seconds** ends as a `500`. Raise `AzureAI__CallTimeoutSeconds` if you use a high reasoning effort.
+
+Then roll out in this order:
+1. AgentHost. The shared count of the day goes on, and the callers' shares start at 0;
+2. the workflow orchestrator. In the other order, an old AgentHost answers the new refusal with `200` and the bare number `7`.
+
+Redis needs persistence of its own in production: see [Chat cost guardrails](#chat-cost-guardrails). To roll back, put the old versions back in the reverse order. They ignore the new settings and the callers' counts, and go on with the shared count.
+
 ---
 
 ## Testing
@@ -672,7 +762,8 @@ resolution across store outages, turn trimming, startup configuration validation
 propagation through the tool handlers, both sagas' full lifecycle (approve/reject/execute/compensate,
 concurrent-decision safety), `NexusOps.Evaluation`'s dataset, answer rules and baseline, the marking of
 tool results as data, and the chat cost guardrails (prompt cap, per-caller and concurrency limits, the shared
-daily token budget across Redis outages and midnight, settings validation, metrics and logs). It is unit-level by design — an in-memory session-list double behind `ISessionListStore`, a pinned `TimeProvider`, and
+daily token budget and each caller's share across Redis outages and midnight, settings validation, metrics and logs),
+every way in which the model can fail (the real client against a stand-in on this computer), and the timeouts with their relations. It is unit-level by design — an in-memory session-list double behind `ISessionListStore`, a pinned `TimeProvider`, and
 MassTransit's in-memory test harness, with no Redis, RabbitMQ, Postgres, or Azure AI dependency — so
 it runs on fork pull requests without secrets.
 
@@ -691,6 +782,8 @@ The suite runs under the same per-service bus identities as the application: its
 The approval lifecycle has its own cases too. Offline, `NexusOps.Tests` moves a clock through every deadline: the expiry by the periodic check and by the approval gate, the limits on an execution and a validation, a late real result, every message in every state, the periodic check when the database or the bus fails or hangs, the queries against the one deadline policy, the list and its endpoint, and the rejection reason and its limits. `NexusOps.IntegrationTests` adds real-bus cases: an action expires, 100 approvals meet their deadline and each ends either executed or expired but never both, an execution with no message left ends as `execution_unconfirmed`, an approver finds an action through the list, and a rejection keeps its reason.
 
 Old records have their own cases. Offline, `NexusOps.Tests` compares the rule for what may be cleaned with a second version of it over 75,600 combinations, reads the two SQL statements that remove data, and covers the portions, a failure and a hang, the investigations' limit and log, and the same answer to a decision before and after the removal. `NexusOps.IntegrationTests` adds the real database: a stuck investigation ends, only old records are cleaned, the note from the runbook above (read from this file) works, and a clean-up that meets a late result leaves the record alone.
+
+It also checks how the AppHost starts Redis, and that an approver of another identity provider is refused over the real broker.
 
 The mutation legs have their own cases. Offline, `NexusOps.Tests` covers the per-action ledgers of order-service and inventory-service (a repeat, a concurrent pair, a reversal that undoes only its own change), every row of the saga's outcome table with its exact description, the `RequiresReconciliation` log and counter, a repeated completion, contract compatibility with older messages, and the rights and `PublishFaults` settings that set failed messages aside. `NexusOps.IntegrationTests` adds real-bus cases: a repeated approval executes once, a poisoned message is set aside in `_error` while another approval executes, and a failing request's fault reaches its caller within seconds. The poisoned-message case also reads the broker's log and checks that it refused nothing.
 
@@ -745,7 +838,7 @@ dotnet run --project NexusOps.Evaluation -- --with-fixtures
 ```
 
 A full run takes about ten minutes and used about 370,000 tokens with `gpt-6-luna`, more than a third of the default daily
-budget. `--cases <id,id,…>` runs only some cases. When the chat limit refuses a request, the run waits and asks once more.
+budget. It is also below one caller's default share of it. `--cases <id,id,…>` runs only some cases. `--chat-timeout <seconds>` is the longest wait for one answer (60 by default, 1–600). When the chat limit refuses a request, the run waits and asks once more.
 
 | Exit code | Meaning |
 |---|---|

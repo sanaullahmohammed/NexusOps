@@ -4,6 +4,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using NexusOps.AgentHost.Authentication;
 using NexusOps.AgentHost.Guardrails;
+using NexusOps.AgentHost.Services;
 
 namespace NexusOps.Tests.AgentHost.ChatGuardrails;
 
@@ -86,7 +87,7 @@ public class GuardrailObservabilityTests
 
     private static void AssertRejectionLogged(CapturingLoggerProvider logs, string guardrail)
     {
-        var entry = Assert.Single(logs.Named("chat_guardrail.rejected"), e => e.Message.Contains(guardrail));
+        var entry = Assert.Single(logs.Named($"chat_guardrail.rejected {guardrail} "));
         var token = entry.State.Single(kv => kv.Key == "CallerToken").Value as string;
         Assert.Equal(PrincipalLogToken.For(TestCallers.Alice), token);
     }
@@ -96,6 +97,7 @@ public class GuardrailObservabilityTests
     [InlineData(ChatGuardrailMetrics.Guardrails.PerCaller)]
     [InlineData(ChatGuardrailMetrics.Guardrails.Concurrency)]
     [InlineData(ChatGuardrailMetrics.Guardrails.DailyBudget)]
+    [InlineData(ChatGuardrailMetrics.Guardrails.CallerDailyBudget)]
     public async Task EachGuardrail_IsCountedUnderItsTag_AndLoggedWithoutPromptOrAddress(string guardrail)
     {
         var logs = new CapturingLoggerProvider();
@@ -110,6 +112,10 @@ public class GuardrailObservabilityTests
         if (guardrail == ChatGuardrailMetrics.Guardrails.DailyBudget)
         {
             tally.Set(DateOnly.FromDateTime(ChatGuardrailTestHost.DefaultNow.UtcDateTime), 100);
+        }
+        if (guardrail == ChatGuardrailMetrics.Guardrails.CallerDailyBudget)
+        {
+            tally.Set(DateOnly.FromDateTime(ChatGuardrailTestHost.DefaultNow.UtcDateTime), SessionOwner.For(TestCallers.Alice), 50);
         }
         await using var host = await ChatGuardrailTestHost.StartAsync(settings, tally: tally, logging: l => l.AddProvider(logs).SetMinimumLevel(LogLevel.Trace));
         using var measurements = new Measurements(host);
@@ -152,7 +158,7 @@ public class GuardrailObservabilityTests
         using var measurements = new Measurements(host);
         var budget = host.Services.GetRequiredService<IDailyTokenBudget>();
 
-        await budget.RecordAsync(123);
+        await budget.RecordAsync(123, SessionOwner.For(TestCallers.Alice));
         measurements.Observe();
 
         Assert.Equal(123, measurements.Last("nexusops.chat.tokens"));

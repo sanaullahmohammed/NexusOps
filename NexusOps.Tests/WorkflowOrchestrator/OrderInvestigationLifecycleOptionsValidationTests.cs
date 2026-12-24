@@ -1,9 +1,9 @@
-using System.Reflection;
+using NexusOps.Contracts.Configuration;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Options;
-using NexusOps.AgentHost.Tools;
+using NexusOps.AgentHost.Messaging;
 using NexusOps.WorkflowOrchestrator.OrderInvestigation;
 
 namespace NexusOps.Tests.WorkflowOrchestrator;
@@ -16,7 +16,7 @@ public class OrderInvestigationLifecycleOptionsValidationTests
 {
     private const string Section = "OrderInvestigation";
 
-    private static readonly OrderInvestigationLifecycleOptionsValidator Validator = new();
+    private static readonly OrderInvestigationLifecycleOptionsValidator Validator = new(Options.Create(new StepTimeoutOptions()));
 
     private static IHost BuildHost(params (string Key, string Value)[] settings)
     {
@@ -107,10 +107,6 @@ public class OrderInvestigationLifecycleOptionsValidationTests
     [Fact]
     public void TheSmallestLimit_IsLongerThanTheAgentWaitsForAnInvestigation()
     {
-        // The agent's wait is itself longer than the fan-out's two rounds of 5 s. It is private to the tool.
-        var field = typeof(OrderTools).GetField("RootCauseBound", BindingFlags.NonPublic | BindingFlags.Static);
-        var agentWaits = Assert.IsType<TimeSpan>(field?.GetValue(null));
-
-        Assert.True(OrderInvestigationLifecycleOptions.MinTimeLimitSeconds > agentWaits.TotalSeconds);
+        Assert.True(OrderInvestigationLifecycleOptions.MinTimeLimitSeconds > new RequestTimeoutOptions().InvestigationSeconds);
     }
 }

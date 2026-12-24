@@ -77,6 +77,15 @@ public class CliOptionsTests
     }
 
     [Fact]
+    public void ChatTimeout_Is60SecondsUnlessItIsGiven()
+    {
+        Assert.Equal(60, CliOptions.Parse([]).ChatTimeoutSeconds);
+        Assert.Equal(1, CliOptions.Parse(["--chat-timeout", "1"]).ChatTimeoutSeconds);
+        Assert.Equal(600, CliOptions.Parse(["--chat-timeout", "600"]).ChatTimeoutSeconds);
+        Assert.Contains("--chat-timeout", CliOptions.SupportedFlags);
+    }
+
+    [Fact]
     public void Cases_AreSplitAtCommas()
     {
         var options = CliOptions.Parse(["--cases", "list-01, edge-01,list-01,"]);
@@ -103,6 +112,11 @@ public class CliOptionsTests
     [InlineData("--cases")]
     [InlineData("--record-baseline")]
     [InlineData("--model")]
+    [InlineData("--chat-timeout")]
+    [InlineData("--chat-timeout", "0")]
+    [InlineData("--chat-timeout", "601")]
+    [InlineData("--chat-timeout", "1.5")]
+    [InlineData("--chat-timeout", "long")]
     public void AFlagCombinationThatCannotBeHonoured_IsWrongUsage(params string[] args) =>
         Assert.Throws<CliUsageException>(() => CliOptions.Parse(args));
 }

@@ -53,6 +53,35 @@ public class AzureAIOptionsValidationTests
         Assert.Contains("None, Low, Medium, High, ExtraHigh", failure);
     }
 
+    // ---- the time limit of one call (feature 043 FR-028) ----
+
+    [Fact]
+    public void TheCallTimeout_Is45SecondsByDefault() =>
+        Assert.Equal(45, Resolve(AzureAITestHost.Valid()).CallTimeoutSeconds);
+
+    [Theory]
+    [InlineData("5")]
+    [InlineData("600")]
+    public void TheCallTimeout_IsAcceptedAtItsLimits(string value) =>
+        Assert.Equal(int.Parse(value), Resolve([.. AzureAITestHost.Valid(), ("AzureAI:CallTimeoutSeconds", value)]).CallTimeoutSeconds);
+
+    [Theory]
+    [InlineData("4")]
+    [InlineData("601")]
+    [InlineData("0")]
+    [InlineData("-1")]
+    public void TheCallTimeout_IsRefusedBeyondThem_NamingTheKey(string value) =>
+        Assert.Equal("AzureAI:CallTimeoutSeconds must be between 5 and 600.",
+            Assert.Single(FailuresFor([.. AzureAITestHost.Valid(), ("AzureAI:CallTimeoutSeconds", value)])));
+
+    [Fact]
+    public void ACallTimeoutThatIsNoNumber_IsRefused_NamingTheKey()
+    {
+        var ex = Assert.ThrowsAny<Exception>(() => Resolve([.. AzureAITestHost.Valid(), ("AzureAI:CallTimeoutSeconds", "long")]));
+
+        Assert.Contains("AzureAI:CallTimeoutSeconds", ex.ToString());
+    }
+
     [Fact]
     public void NoSettings_NamesAllThreeKeysInOneFailure()
     {

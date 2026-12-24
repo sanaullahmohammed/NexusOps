@@ -128,7 +128,7 @@ public sealed class ApprovalListEndpointTests
     [Fact]
     public async Task WhenNobodyAnswers_Answers504_WithTheContractsTitleAndDetail()
     {
-        await using var host = await ApprovalTestHost.StartAsync(timeout: TimeSpan.FromMilliseconds(300));
+        await using var host = await ApprovalTestHost.StartAsync(timeout: TimeSpan.FromSeconds(1));
 
         var response = await host.GetAsync("?status=pending", BobToken);
 

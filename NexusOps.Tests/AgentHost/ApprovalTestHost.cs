@@ -10,6 +10,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using NexusOps.AgentHost.Authentication;
 using NexusOps.AgentHost.Endpoints;
+using NexusOps.AgentHost.Messaging;
 using NexusOps.Contracts.Dtos;
 using NexusOps.Contracts.Messages;
 using NexusOps.Tests.AgentHost.Authentication;
@@ -81,7 +82,7 @@ public sealed class ApprovalTestHost : IAsyncDisposable
         Http = http;
     }
 
-    /// <param name="timeout">How long a request waits for an answer. Default 5 s.</param>
+    /// <param name="timeout">How long a request waits for an answer, in whole seconds (feature 043). Default 5 s.</param>
     /// <param name="approve">The initial <see cref="ApproveResponder"/>.</param>
     /// <param name="reject">The initial <see cref="RejectResponder"/>.</param>
     /// <param name="list">The initial <see cref="ListResponder"/>.</param>
@@ -106,7 +107,7 @@ public sealed class ApprovalTestHost : IAsyncDisposable
         logging?.Invoke(builder.Logging);
 
         var recorder = new Recorder { Approve = approve, Reject = reject, List = list };
-        var requestTimeout = RequestTimeout.After(ms: (int)(timeout ?? TimeSpan.FromSeconds(5)).TotalMilliseconds);
+        var seconds = (int)(timeout ?? TimeSpan.FromSeconds(5)).TotalSeconds;
 
         builder.Services.AddRouting();
         builder.Services.AddSingleton(recorder);
@@ -116,11 +117,12 @@ public sealed class ApprovalTestHost : IAsyncDisposable
             x.AddConsumer<FakeApproveConsumer>();
             x.AddConsumer<FakeRejectConsumer>();
             x.AddConsumer<FakeListConsumer>();
-            x.AddRequestClient<ApproveOrderAction>(requestTimeout);
-            x.AddRequestClient<RejectOrderAction>(requestTimeout);
-            x.AddRequestClient<ListPendingOrderActions>(requestTimeout);
+            x.AddRequestClient<ApproveOrderAction>();
+            x.AddRequestClient<RejectOrderAction>();
+            x.AddRequestClient<ListPendingOrderActions>();
             x.UsingInMemory((ctx, cfg) => cfg.ConfigureEndpoints(ctx));
         });
+        builder.Services.Configure<RequestTimeoutOptions>(o => o.ApproveSeconds = o.RejectSeconds = o.ListSeconds = seconds);
         services?.Invoke(builder.Services);
 
         var app = builder.Build();

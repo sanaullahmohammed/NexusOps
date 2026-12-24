@@ -279,7 +279,7 @@ public sealed class OrderActionSaga : MassTransitStateMachine<OrderActionSagaSta
     /// The decision table for <c>Approve</c> in <c>AwaitingApproval</c>, checked top to bottom
     /// (contracts/deadlines-and-outcomes.md, "The approval gate"): no decider faults; a passed deadline
     /// expires the action (feature 032), also for the requester and for an action with no requester;
-    /// then feature 025's two refusals, which respond and change nothing, so the action stays pending
+    /// then the refusals of features 025 and 043, which respond and change nothing, so the action stays pending
     /// and a refusal can never count as the decision.
     /// </summary>
     private async Task HandleApproveAsync(BehaviorContext<OrderActionSagaState, ApproveOrderAction> context)
@@ -303,6 +303,11 @@ public sealed class OrderActionSaga : MassTransitStateMachine<OrderActionSagaSta
                 await ReplyAsync(context, new OrderActionDecisionResult(
                     saga.CorrelationId, OrderActionDecisionOutcome.RequesterUnknown, null,
                     "This action was requested before requesters were recorded. Reject it, and request it again."), saga.CorrelationId);
+                return;
+            case CannotApproveReasons.OtherProvider:
+                await ReplyAsync(context, new OrderActionDecisionResult(
+                    saga.CorrelationId, OrderActionDecisionOutcome.RequesterFromAnotherProvider, null,
+                    "This action was requested under another identity provider, so it cannot be shown that the requester is somebody else. The action is still pending. Reject it, and request it again."), saga.CorrelationId);
                 return;
             case CannotApproveReasons.OwnRequest:
                 await ReplyAsync(context, new OrderActionDecisionResult(
@@ -437,7 +442,7 @@ public sealed class OrderActionSaga : MassTransitStateMachine<OrderActionSagaSta
     /// <summary>
     /// The execution limit (feature 032, D5): an approved action that has not reported back by its
     /// deadline ends as <c>RequiresReconciliation</c>, because none, some or all of the change may have
-    /// been made. Nobody is answered, since the approver's wait ended at 25 s, and nothing is executed.
+    /// been made. Nobody is answered, so an approver who still waits gets a timeout, and nothing is executed.
     /// </summary>
     private async Task HandleExecutionOverdueAsync(BehaviorContext<OrderActionSagaState, OrderActionOverdue> context)
     {

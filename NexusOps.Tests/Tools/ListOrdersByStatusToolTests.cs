@@ -1,3 +1,5 @@
+using NexusOps.AgentHost.Messaging;
+using Microsoft.Extensions.Options;
 using System.Net;
 using System.Text;
 using Microsoft.Extensions.AI;
@@ -54,7 +56,7 @@ public sealed class ListOrdersByStatusToolTests
 
     // The listing never uses the bus.
     private static OrderTools Tools(HttpMessageHandler handler) =>
-        new(new StubFactory(handler), clientFactory: null!, new CallerContext(), NullLogger<OrderTools>.Instance);
+        new(new StubFactory(handler), clientFactory: null!, new CallerContext(), Options.Create(new RequestTimeoutOptions()), NullLogger<OrderTools>.Instance);
 
     private static StubHandler Answering(HttpStatusCode status, string body = "") =>
         new(() => new HttpResponseMessage(status) { Content = new StringContent(body, Encoding.UTF8, "application/json") });
@@ -76,7 +78,7 @@ public sealed class ListOrdersByStatusToolTests
     {
         var handler = Answering(HttpStatusCode.OK, TwoOrders);
         var factory = new StubFactory(handler);
-        var tools = new OrderTools(factory, clientFactory: null!, new CallerContext(), NullLogger<OrderTools>.Instance);
+        var tools = new OrderTools(factory, clientFactory: null!, new CallerContext(), Options.Create(new RequestTimeoutOptions()), NullLogger<OrderTools>.Instance);
 
         await tools.ListOrdersByStatusAsync(status);
 

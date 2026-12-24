@@ -519,7 +519,7 @@ public sealed class OrderActionSagaTests : IAsyncDisposable
     }
 
     [Fact]
-    public async Task TheIdentityRule_IgnoresDisplayName_ButNotIssuer()
+    public async Task TheIdentityRule_IgnoresTheDisplayName()
     {
         await _harness.Start();
         var id = await RequestAndAwaitApprovalAsync("ORD-0003", TestCallers.Alice);
@@ -528,13 +528,40 @@ public sealed class OrderActionSagaTests : IAsyncDisposable
         var renamed = TestCallers.Alice with { DisplayName = "Alice Renamed" };
         var refused = await ApproveAsync(client, id, renamed);
         Assert.Equal(OrderActionDecisionOutcome.SelfApprovalRefused, refused.DecisionStatus);
+    }
 
-        var otherIssuer = TestCallers.Alice with { Issuer = "another-issuer" };
-        var bobLike = client.GetResponse<OrderActionDecisionResult>(new ApproveOrderAction(id, otherIssuer), timeout: RequestTimeout.After(s: 10));
-        Assert.NotNull(await _sagaHarness.Exists(id, _sagaHarness.StateMachine.Executing, TimeSpan.FromSeconds(5)));
-        await _harness.Bus.Publish(new OrderActionExecutionCompleted(id, OrderActionExecutionOutcome.Executed, "Executed.", "Processing"));
-        Assert.Equal(OrderActionDecisionOutcome.Approved, (await bobLike).Message.DecisionStatus);
+    /// <summary>
+    /// Feature 043 FR-022. Feature 025 let these approve: the same subject at another provider counted as
+    /// somebody else. After a change of provider it is usually the same person, or that person's new subject.
+    /// </summary>
+    [Theory]
+    [InlineData("alice")]
+    [InlineData("alices-new-subject")]
+    public async Task AnApproverOfAnotherIssuer_IsRefused_ChangesNothing_AndMayStillReject(string subject)
+    {
+        await _harness.Start();
+        var id = await RequestAndAwaitApprovalAsync("ORD-0003", TestCallers.Alice);
+        var client = _harness.GetRequestClient<ApproveOrderAction>();
+        var elsewhere = new CallerIdentity("another-issuer", subject, "alice");
+
+        var refused = await ApproveAsync(client, id, elsewhere);
+
+        Assert.Equal(OrderActionDecisionOutcome.RequesterFromAnotherProvider, refused.DecisionStatus);
+        Assert.Null(refused.ExecutionOutcome);
+        Assert.DoesNotContain("issuer", refused.Message);
+        var row = Row(id);
+        Assert.Equal(_sagaHarness.StateMachine.AwaitingApproval.Name, row.CurrentState);
+        Assert.Null(row.DecidedAt);
+        Assert.Null(row.DecidedBySubject);
+        Assert.Null(row.DecidedByIssuer);
+        Assert.Null(row.DecidedByName);
+        Assert.False(await _harness.Published.Any<BeginOrderActionExecution>(m => m.Context.Message.CorrelationId == id));
+
+        var rejected = await _harness.GetRequestClient<RejectOrderAction>().GetResponse<OrderActionDecisionResult>(
+            new RejectOrderAction(id, "Requested before the change of provider.", elsewhere), timeout: RequestTimeout.After(s: 10));
+        Assert.Equal(OrderActionDecisionOutcome.Rejected, rejected.Message.DecisionStatus);
         Assert.Equal("another-issuer", Row(id).DecidedByIssuer);
+        Assert.Equal(OrderActionDecisionOutcome.AlreadyDecided, (await ApproveAsync(client, id, elsewhere)).DecisionStatus);
     }
 
     [Fact]

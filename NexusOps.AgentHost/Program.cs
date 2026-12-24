@@ -1,7 +1,9 @@
 using NexusOps.AgentHost.Messaging;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.OpenApi;
 using NexusOps.AgentHost.Endpoints;
 using NexusOps.AgentHost.Extensions;
+using NexusOps.AgentHost.Model;
 using NexusOps.AgentHost.Services;
 using NexusOps.AgentHost.Tools;
 using NexusOps.Contracts.Messages;
@@ -45,7 +47,9 @@ builder.Services.AddHttpClient("product-service", client =>
 // 021 D1: the plain Redis client, not the distributed-cache wrapper. The session store and the chat
 // guardrails' token tally share its one IConnectionMultiplexer, and its (untagged) health check is
 // the same one the distributed-cache package registered, so /health still excludes it.
+// Both reach it through RedisConnection, which connects in the background (feature 043 D4).
 builder.AddRedisClient("redis");
+builder.Services.TryAddSingleton<RedisConnection>();
 
 // 002 FR-008 / 003 FR-008: refuse to start on a non-positive MaxTurns or SlidingExpirationMinutes.
 // The previous guard covered MaxTurns only, so a zero SlidingExpirationMinutes started cleanly and
@@ -65,13 +69,13 @@ builder.Services.AddAgentServices(builder.Configuration);
 
 // Feature 018 (ISSUES.md SEC-3): prompt cap, per-caller allowance, concurrency ceiling and a shared
 // daily token budget in front of the billed chat endpoint. ServiceDefaults registers no custom
-// meters, so the guardrails' meter is added here.
+// meters, so the guardrails' and the model's meters are added below.
 builder.Services.AddChatGuardrails(builder.Configuration);
 
 // Feature 025 (ISSUES.md SEC-1, SEC-2): bearer-token authentication and the two role policies. The
 // service refuses to start without a configured issuer or signing key.
 builder.Services.AddCallerAuthentication(builder.Configuration);
-builder.Services.AddOpenTelemetry().WithMetrics(metrics => metrics.AddMeter(ChatGuardrailMetrics.MeterName));
+builder.Services.AddOpenTelemetry().WithMetrics(metrics => metrics.AddMeter(ChatGuardrailMetrics.MeterName, ModelMetrics.MeterName));
 
 var app = builder.Build();
 

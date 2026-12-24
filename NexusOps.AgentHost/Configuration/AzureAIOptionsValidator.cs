@@ -68,6 +68,11 @@ public sealed class AzureAIOptionsValidator : IValidateOptions<AzureAIOptions>
             failures.Add($"AzureAI:ReasoningEffort must be empty or one of {string.Join(", ", Enum.GetNames<ReasoningEffort>())}.");
         }
 
+        if (options.CallTimeoutSeconds is < AzureAIOptions.MinCallTimeoutSeconds or > AzureAIOptions.MaxCallTimeoutSeconds)
+        {
+            failures.Add($"AzureAI:CallTimeoutSeconds must be between {AzureAIOptions.MinCallTimeoutSeconds} and {AzureAIOptions.MaxCallTimeoutSeconds}.");
+        }
+
         return failures.Count == 0 ? ValidateOptionsResult.Success : ValidateOptionsResult.Fail(failures);
     }
 }

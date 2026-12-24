@@ -9,7 +9,9 @@ namespace NexusOps.Messaging;
 /// MassTransit's own request timeout starts only once the send has completed, and a send the broker
 /// refuses is retried until a cancellation token fires (research D7, spike E6/E7). A caller that
 /// passes only its own token therefore waits for as long as it is willing to, not for the timeout
-/// configured on the client. This bound starts before the send.
+/// configured on the client. This bound starts before the send. It is also handed to MassTransit, for its
+/// own timeout and for how long the message stays in a queue that nobody reads (feature 043), so a client
+/// needs no time of its own.
 /// </remarks>
 public static class BoundedRequest
 {
@@ -33,7 +35,7 @@ public static class BoundedRequest
 
         try
         {
-            return await client.GetResponse<TResponse>(message, linked.Token).ConfigureAwait(false);
+            return await client.GetResponse<TResponse>(message, linked.Token, RequestTimeout.After(ms: (int)timeout.TotalMilliseconds)).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (bound.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
         {

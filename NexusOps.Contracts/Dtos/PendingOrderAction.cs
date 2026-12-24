@@ -29,4 +29,7 @@ public static class CannotApproveReasons
 
     /// <summary>No requester is recorded, so separation of duties cannot be checked.</summary>
     public const string RequesterUnknown = "requester_unknown";
+
+    /// <summary>The requester comes from another identity provider, so it cannot be shown that they are somebody else (feature 043).</summary>
+    public const string OtherProvider = "other_provider";
 }
