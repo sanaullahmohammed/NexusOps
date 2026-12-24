@@ -5,7 +5,7 @@ namespace NexusOps.WorkflowOrchestrator.OrderAction;
 
 /// <summary>
 /// The deadlines of an order action and how often they are checked (feature 032, FR-011, FR-028,
-/// research D11). The section is optional and every key has a default; values are read once at startup.
+/// research D11), and how long an ended action keeps its personal data (feature 041, FR-010). The section is optional and every key has a default; values are read once at startup.
 /// </summary>
 public sealed class OrderActionLifecycleOptions
 {
@@ -19,6 +19,10 @@ public sealed class OrderActionLifecycleOptions
     public const int MaxValidationTimeoutSeconds = 600;
     public const int MinSweepIntervalSeconds = 1;
     public const int MaxSweepIntervalSeconds = 30;
+    public const int MinRetentionDays = 1;
+    public const int MaxRetentionDays = 3650;
+    public const int MinCleanupIntervalSeconds = 1;
+    public const int MaxCleanupIntervalSeconds = 3600;
 
     /// <summary>How long an action may wait for a decision. Default 1440 (24 h), valid 1 to 43200. A change applies to actions that start waiting after it.</summary>
     public int ApprovalWindowMinutes { get; set; } = 1440;
@@ -31,6 +35,12 @@ public sealed class OrderActionLifecycleOptions
 
     /// <summary>How often deadlines are checked. Default 15, valid 1 to 30.</summary>
     public int SweepIntervalSeconds { get; set; } = 15;
+
+    /// <summary>How long an ended action keeps the names, identities and reasons in its record. Default 30, valid 1 to 3650. A shorter time applies at the next clean-up, which cannot be undone.</summary>
+    public int RetentionDays { get; set; } = 30;
+
+    /// <summary>How often ended actions are looked for whose time has passed. Default 3600, valid 1 to 3600.</summary>
+    public int CleanupIntervalSeconds { get; set; } = 3600;
 }
 
 /// <summary>
@@ -50,6 +60,10 @@ public sealed class OrderActionLifecycleOptionsValidator : IValidateOptions<Orde
             OrderActionLifecycleOptions.MinValidationTimeoutSeconds, OrderActionLifecycleOptions.MaxValidationTimeoutSeconds);
         Check(failures, nameof(OrderActionLifecycleOptions.SweepIntervalSeconds), options.SweepIntervalSeconds,
             OrderActionLifecycleOptions.MinSweepIntervalSeconds, OrderActionLifecycleOptions.MaxSweepIntervalSeconds);
+        Check(failures, nameof(OrderActionLifecycleOptions.RetentionDays), options.RetentionDays,
+            OrderActionLifecycleOptions.MinRetentionDays, OrderActionLifecycleOptions.MaxRetentionDays);
+        Check(failures, nameof(OrderActionLifecycleOptions.CleanupIntervalSeconds), options.CleanupIntervalSeconds,
+            OrderActionLifecycleOptions.MinCleanupIntervalSeconds, OrderActionLifecycleOptions.MaxCleanupIntervalSeconds);
         return failures.Count == 0 ? ValidateOptionsResult.Success : ValidateOptionsResult.Fail(failures);
     }
 

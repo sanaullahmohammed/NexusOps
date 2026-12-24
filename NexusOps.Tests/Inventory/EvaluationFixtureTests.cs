@@ -13,6 +13,7 @@ using NexusOps.OrderService.Consumers;
 using NexusOps.OrderService.Data;
 using NexusOps.ProductService.Consumers;
 using NexusOps.WorkflowOrchestrator.Messaging;
+using NexusOps.WorkflowOrchestrator.OrderInvestigation;
 using OI = NexusOps.WorkflowOrchestrator.OrderInvestigation;
 
 namespace NexusOps.Tests.Inventory;
@@ -39,6 +40,7 @@ public class EvaluationFixtureTests
             .AddSingleton<InventoryMutationOverlay>()
             .AddSingleton(new EvaluationFixtureSettings(enabled))
             .AddBusReplies(new ConfigurationBuilder().Build())
+            .AddOrderInvestigationLifecycle(new ConfigurationBuilder().Build())
             .AddMassTransitTestHarness(x =>
             {
                 x.AddSagaStateMachine<OI.OrderInvestigationSaga, OI.OrderInvestigationSagaState>().InMemoryRepository();

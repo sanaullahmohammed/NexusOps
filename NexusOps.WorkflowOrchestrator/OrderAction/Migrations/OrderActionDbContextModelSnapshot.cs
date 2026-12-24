@@ -241,11 +241,17 @@ namespace NexusOps.WorkflowOrchestrator.OrderAction.Migrations
                         .IsRequired()
                         .HasColumnType("text");
 
+                    b.Property<DateTimeOffset?>("PersonalDataRemovedAt")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<string>("PriorStatus")
                         .HasColumnType("text");
 
                     b.Property<string>("Reason")
                         .HasColumnType("text");
+
+                    b.Property<DateTimeOffset?>("ReconciledAt")
+                        .HasColumnType("timestamp with time zone");
 
                     b.Property<string>("ReconciliationReason")
                         .HasColumnType("text");

@@ -382,6 +382,21 @@ Investigating → Completed | Failed
 
 Fans out to Order, Inventory, and Product services simultaneously, each bounded by its own timeout, then finalizes into one of the two terminal states based on the investigation's `InvestigationCompleteness` (`Complete` / `Degraded` / `Failed`) — **not** a third state. A `Degraded` completeness (one source unavailable or timed out, findable by name in the result) still finalizes in `Completed`, because partial results are treated as a success; the saga only transitions to `Failed` when the order itself can't be identified.
 
+An investigation cannot stay open. If a report is lost, a periodic check ends the investigation 60 seconds after its start, or after the orchestrator's start if that is later: each source that has not reported counts as timed out, and the same rules decide. Nobody is answered then, because the agent stopped waiting after 12 seconds.
+
+The orchestrator logs two lines for each investigation, with the same reference:
+- `order_investigation.started`, with the order;
+- `order_investigation.ended`, with the order, the completeness, the missing sources (`Order`, `Inventory`, `Product` or `none`), the duration in milliseconds, and `report` or `limit` for what ended it. It is a warning unless the investigation is complete. If two events meet, there can be a second such line; the record is always right.
+
+Neither names the customer, or anything that a source reported. `order_investigation.sweep_failed` means that the limit is not being checked: look at the database and the bus.
+
+| Setting | Default | Valid | Meaning |
+|---|---|---|---|
+| `OrderInvestigation:TimeLimitSeconds` | `60` | 30–3600 | how long an investigation may stay open |
+| `OrderInvestigation:SweepIntervalSeconds` | `15` | 1–30 | how often this is checked |
+
+An ended investigation is deleted after 7 days ([what is kept](#what-is-kept-and-for-how-long)).
+
 ### OrderActionSaga
 
 **Status:** Implemented (feature 006).
@@ -464,6 +479,8 @@ The orchestrator's settings for this live under `OrderAction`. All are optional 
 | `ValidationTimeoutSeconds` | `30` | 15–600 | the same for the validation of a request |
 | `SweepIntervalSeconds` | `15` | 1–30 | how often deadlines are checked |
 
+`RetentionDays` and `CleanupIntervalSeconds` are described under [what is kept](#what-is-kept-and-for-how-long).
+
 Three metrics on the meter `NexusOps.WorkflowOrchestrator.OrderAction` show the queue: the counter `nexusops.order_action.expired` (tag `action_type`), and the gauges `nexusops.order_action.pending` and `nexusops.order_action.pending.oldest_age` (seconds). An oldest age near the approval window means that requests are about to expire undecided: find them with the list above. A gauge with no value means that the last check could not read the database, which is not the same as `0`. With several orchestrators, each reports the whole queue, so take the maximum and not the sum.
 
 Two alerts to start with, to be adjusted to how fast your approvers work:
@@ -491,13 +508,13 @@ It is stored word for word beside the decider and added to the notification. A l
 
 Neither carries a requester, a decider, a name or a token. The counter has no reference tag, because that would make one series per action: an alert on it leads to the log and to query 1 below. Both are at-least-once, since a saga retry after a concurrency conflict can repeat them. The counter is exported over OTLP when Aspire sets `OTEL_EXPORTER_OTLP_ENDPOINT`, and shows on the dashboard under Metrics, `workflow-orchestrator`.
 
-There is no endpoint for reconciliation and no way to mark an item resolved inside the system. The runbook queries database `workfloworchestrator`, table `"OrderActionSagaState"`:
+There is no endpoint for reconciliation. The runbook uses three statements on the database `workfloworchestrator`, table `"OrderActionSagaState"`: find what is open (1), check and correct it by hand with the table below, and note that you did (3).
 
 ```sql
--- 1. Actions that need reconciliation, with their reason
+-- 1. Actions that are open for reconciliation, with their reason
 SELECT "CorrelationId", "OrderId", "ActionType", "ReconciliationReason", "ExecutionDetail", "CompletedAt"
 FROM "OrderActionSagaState"
-WHERE "ExecutionOutcome" = 'RequiresReconciliation'
+WHERE "ExecutionOutcome" = 'RequiresReconciliation' AND ("ReconciledAt" IS NULL OR "ReconciledAt" < "CompletedAt")
 ORDER BY "CompletedAt";
 
 -- 2. Actions still executing one minute after the limit (120 s by default)
@@ -505,7 +522,15 @@ SELECT "CorrelationId", "OrderId", "ActionType", "DecidedAt"
 FROM "OrderActionSagaState"
 WHERE "CurrentState" = 'Executing' AND "DecidedAt" < now() - interval '3 minutes'
 ORDER BY "DecidedAt";
+
+-- 3. Note that an action was reconciled. "UPDATE 1" means noted. "UPDATE 0" means that it was not open for reconciliation.
+UPDATE "OrderActionSagaState" SET "ReconciledAt" = now()
+WHERE "CorrelationId" = '<reference>'
+  AND "ExecutionOutcome" = 'RequiresReconciliation' AND ("ReconciledAt" IS NULL OR "ReconciledAt" < "CompletedAt")
+RETURNING "CorrelationId", "OrderId", "ReconciliationReason";
 ```
+
+Replace `<reference>` in statement 3 with the action's `CorrelationId`. Run it only after the order and the stock agree: it changes neither, and it does not check them. It records when, but not who. The action then leaves the list of query 1, and its names and reasons are removed 30 days later ([what is kept](#what-is-kept-and-for-how-long)). **Without the note they stay forever**, because the person who reconciles may need them. If a late result then changes the outcome, the note no longer counts, and an action that needs checking again is back in the list.
 
 | Reason | When | Check | Reconcile by hand |
 |---|---|---|---|
@@ -526,6 +551,32 @@ Query 2 should be empty. A row in it does not mean a lost execution, because the
 - it started less than the limit ago, or a longer limit is configured.
 
 The domain services keep their orders and their per-action ledgers in memory. After a domain-service restart the orders are back at their seed state and the ledgers are empty, so a repeat of an action from before the restart applies again.
+
+#### What is kept, and for how long
+
+| Record | After its end | What happens |
+|---|---|---|
+| a refund or cancellation | 30 days | the names and technical identities of the requester and the decider, and both reasons, are removed. The rest stays: what happened to which order, when, and with what result. A later decision gets the same answer as before |
+| one that is open for reconciliation | never | it stays complete until it is noted as reconciled (statement 3 above), and then for 30 days |
+| an investigation | 7 days | the whole record is deleted |
+
+Nothing that is still open is touched, whatever its age. The orchestrator cleans up when it starts and then every hour, in portions of 1,000 records. **What it removes cannot be brought back.** A record without a requester was cleaned if `"PersonalDataRemovedAt"` holds a time. If that is empty, the requester was never known.
+
+| Setting | Default | Valid | Meaning |
+|---|---|---|---|
+| `OrderAction:RetentionDays` | `30` | 1–3650 | how long an ended action keeps its personal data |
+| `OrderAction:CleanupIntervalSeconds` | `3600` | 1–3600 | how often ended actions are looked for |
+| `OrderInvestigation:RetentionDays` | `7` | 1–3650 | how long an ended investigation is kept |
+| `OrderInvestigation:CleanupIntervalSeconds` | `3600` | 1–3600 | how often ended investigations are looked for |
+
+Env-var form is `OrderAction__RetentionDays`. All are checked at startup, like the other settings. A shorter time applies to records that are already old, at the next start. The log shows `order_action.personal_data_removed` and `order_investigation.deleted` with the number of records, or `order_action.cleanup_failed` and `order_investigation.cleanup_failed` with the type of the error. A failed clean-up is tried again at the next interval.
+
+The clean-up covers these two tables only. The same names or reasons can also be in:
+- backups of the database, and its files on disk until PostgreSQL has reused the space (autovacuum does this by itself);
+- the log of notification-service, which holds the reason of a rejection, and its [kept notifications](#kept-notifications);
+- messages in an `_error` queue ([failed messages](#failed-messages)).
+
+Set the retention of your logs and backups to match, and empty those queues.
 
 #### Failed messages
 
@@ -588,6 +639,23 @@ The domain services and notification-service do not change in that version. To r
 
 To roll back, put the old service back. The rights and the `_error` queue can stay, and kept notifications stay in it. The old service again throws away what it cannot read.
 
+**Investigation lifecycle and old records (feature 041).** **Before you start the new version, decide how long records are kept.** Its first start removes the personal data of every action that ended more than 30 days ago, and deletes every investigation that ended more than 7 days ago. This cannot be undone. To keep more, set `OrderAction__RetentionDays` and `OrderInvestigation__RetentionDays` first (up to 3650). This query shows how many records the defaults would affect:
+
+```sql
+SELECT 'actions' AS records, count(*) FROM "OrderActionSagaState"
+WHERE "CurrentState" IN ('Completed', 'Rejected', 'Expired', 'Failed')
+  AND COALESCE("CompletedAt", "DecidedAt", "RequestedAt") <= now() - interval '30 days'
+  AND "ExecutionOutcome" IS DISTINCT FROM 'RequiresReconciliation'
+UNION ALL
+SELECT 'investigations', count(*) FROM "OrderInvestigationSagaState"
+WHERE "CurrentState" IN ('Completed', 'Failed') AND COALESCE("CompletedAt", "StartedAt") <= now() - interval '7 days';
+```
+
+Then roll out in this order:
+1. the broker definitions, which let the orchestrator send itself one more message. Without them its investigation queue is refused, and it reports unhealthy;
+2. the workflow orchestrator. It applies the `AddReconciledAtAndPersonalDataRemovedAt` migration at start (two nullable columns). Investigations that were stuck end about a minute later.
+
+Actions that wait for a decision are not affected. No other service changes. To roll back, put the old orchestrator back first and then, if you want, the old definitions. It works on the new columns, but ends no stuck investigation and cleans up nothing. Removed data does not come back.
 
 ---
 
@@ -621,6 +689,8 @@ dotnet test NexusOps.IntegrationTests/NexusOps.IntegrationTests.csproj
 The suite runs under the same per-service bus identities as the application: its scenarios connect as `agent-host`, a refusal test checks that another service's credential is refused (`403`) when it publishes an approval or an execution command and that the order is left unchanged, and a users test checks that every participant's connection string opens a connection. The offline suite also covers the bus declaration, the generated rights, the AppHost wiring and bounded saga replies.
 
 The approval lifecycle has its own cases too. Offline, `NexusOps.Tests` moves a clock through every deadline: the expiry by the periodic check and by the approval gate, the limits on an execution and a validation, a late real result, every message in every state, the periodic check when the database or the bus fails or hangs, the queries against the one deadline policy, the list and its endpoint, and the rejection reason and its limits. `NexusOps.IntegrationTests` adds real-bus cases: an action expires, 100 approvals meet their deadline and each ends either executed or expired but never both, an execution with no message left ends as `execution_unconfirmed`, an approver finds an action through the list, and a rejection keeps its reason.
+
+Old records have their own cases. Offline, `NexusOps.Tests` compares the rule for what may be cleaned with a second version of it over 75,600 combinations, reads the two SQL statements that remove data, and covers the portions, a failure and a hang, the investigations' limit and log, and the same answer to a decision before and after the removal. `NexusOps.IntegrationTests` adds the real database: a stuck investigation ends, only old records are cleaned, the note from the runbook above (read from this file) works, and a clean-up that meets a late result leaves the record alone.
 
 The mutation legs have their own cases. Offline, `NexusOps.Tests` covers the per-action ledgers of order-service and inventory-service (a repeat, a concurrent pair, a reversal that undoes only its own change), every row of the saga's outcome table with its exact description, the `RequiresReconciliation` log and counter, a repeated completion, contract compatibility with older messages, and the rights and `PublishFaults` settings that set failed messages aside. `NexusOps.IntegrationTests` adds real-bus cases: a repeated approval executes once, a poisoned message is set aside in `_error` while another approval executes, and a failing request's fault reaches its caller within seconds. The poisoned-message case also reads the broker's log and checks that it refused nothing.
 

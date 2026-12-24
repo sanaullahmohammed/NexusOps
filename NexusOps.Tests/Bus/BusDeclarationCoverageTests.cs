@@ -58,10 +58,10 @@ public sealed class BusDeclarationCoverageTests
     [Fact]
     public void The_message_contracts_are_found()
     {
-        // Guards the reflection filter: 28 records today, one of which is not a message.
+        // Guards the reflection filter: 29 records today, one of which is not a message.
         Assert.Contains(typeof(ApproveOrderAction), MessageTypes);
         Assert.Contains(typeof(InventoryRestockLine), MessageTypes);
-        Assert.Equal(28, MessageTypes.Length);
+        Assert.Equal(29, MessageTypes.Length);
     }
 
     [Fact]
@@ -87,9 +87,9 @@ public sealed class BusDeclarationCoverageTests
     }
 
     [Fact]
-    public void The_declaration_has_twenty_two_routes_and_five_response_types()
+    public void The_declaration_has_twenty_three_routes_and_five_response_types()
     {
-        Assert.Equal(22, BusDeclaration.Routes.Count);
+        Assert.Equal(23, BusDeclaration.Routes.Count);
         Assert.Equal(5, BusDeclaration.ResponseTypes.Count);
     }
 

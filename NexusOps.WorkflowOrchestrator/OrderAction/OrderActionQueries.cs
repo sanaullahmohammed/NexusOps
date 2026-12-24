@@ -1,12 +1,15 @@
+using NexusOps.Contracts.Dtos;
+
 namespace NexusOps.WorkflowOrchestrator.OrderAction;
 
 /// <summary>The waiting actions' count and the oldest request among them.</summary>
 public sealed record PendingBacklog(int Count, DateTimeOffset? OldestRequestedAt);
 
 /// <summary>
-/// The queries behind the periodic check and the list (feature 032, research D1, D8, D15). They are
+/// The queries behind the periodic check, the list (feature 032, research D1, D8, D15) and the clean-up
+/// (feature 041). They are
 /// expressions over <see cref="IQueryable{T}"/>, so the database filters and a test can run the same
-/// text over a list. Each takes the policy and the time, and must agree with
+/// text over a list. Each of the first four takes the policy and the time, and must agree with
 /// <see cref="OrderActionDeadlines.IsOverdue"/>: a test holds them to it.
 /// </summary>
 public static class OrderActionQueries
@@ -65,4 +68,31 @@ public static class OrderActionQueries
         Pending(actions, deadlines, now)
             .GroupBy(_ => 1)
             .Select(g => new PendingBacklog(g.Count(), g.Min(x => x.RequestedAt)));
+
+    /// <summary>
+    /// The ended actions that still hold personal data although their retention time has passed (feature
+    /// 041, FR-010, FR-013, FR-014, data-model.md section 1): those that ended at or before
+    /// <paramref name="cut"/>. One that needs reconciliation waits for the operator's note, and counts from it.
+    /// <para>
+    /// Never put <c>Take(n)</c> directly before <c>ExecuteUpdate</c>: the database then checks these
+    /// conditions only once, before it waits for a row that is being changed, and removes the data of an
+    /// action that a late result has just corrected (research D1, seen in a trial).
+    /// </para>
+    /// </summary>
+    public static IQueryable<OrderActionSagaState> DueForCleanup(IQueryable<OrderActionSagaState> actions, DateTimeOffset cut)
+    {
+        var completed = nameof(OrderActionSaga.Completed);
+        var rejected = nameof(OrderActionSaga.Rejected);
+        var expired = nameof(OrderActionSaga.Expired);
+        var failed = nameof(OrderActionSaga.Failed);
+
+        return actions.Where(x =>
+            x.PersonalDataRemovedAt == null &&
+            (x.CurrentState == completed || x.CurrentState == rejected || x.CurrentState == expired || x.CurrentState == failed) &&
+            (x.CompletedAt ?? x.DecidedAt ?? x.RequestedAt) <= cut &&
+            (x.ExecutionOutcome != OrderActionExecutionOutcome.RequiresReconciliation ||
+             (x.ReconciledAt != null &&
+              x.ReconciledAt >= (x.CompletedAt ?? x.DecidedAt ?? x.RequestedAt) &&
+              x.ReconciledAt <= cut)));
+    }
 }

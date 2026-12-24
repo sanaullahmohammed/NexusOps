@@ -835,4 +835,51 @@ public sealed class OrderActionSagaTests : IAsyncDisposable
             Assert.DoesNotContain(entry.State, kv => kv.Value is string v && v.Contains(identity, StringComparison.OrdinalIgnoreCase));
         }
     }
+
+    // ---- Feature 041 (FR-012, SC-004): a decision after the personal data was removed ----
+
+    /// <summary>The eight columns of data-model.md section 1.</summary>
+    private static readonly string[] PersonalData =
+    [
+        "RequestedByIssuer", "RequestedBySubject", "RequestedByName",
+        "DecidedByIssuer", "DecidedBySubject", "DecidedByName", "Reason", "RejectionReason"
+    ];
+
+    public static TheoryData<OrderActionLifecycleHarness.Reach, OrderActionExecutionOutcome?> EndedActions => new()
+    {
+        { OrderActionLifecycleHarness.Reach.Completed, null },
+        { OrderActionLifecycleHarness.Reach.Rejected, null },
+        { OrderActionLifecycleHarness.Reach.Expired, null },
+        { OrderActionLifecycleHarness.Reach.FailedWithOutcome, null },
+        { OrderActionLifecycleHarness.Reach.FailedWithoutOutcome, null },
+        { OrderActionLifecycleHarness.Reach.FailedWithOutcome, OrderActionExecutionOutcome.FailedAndCompensated },
+        { OrderActionLifecycleHarness.Reach.FailedWithOutcome, OrderActionExecutionOutcome.RequiresReconciliation },
+    };
+
+    [Theory]
+    [MemberData(nameof(EndedActions))]
+    public async Task ADecisionOnAnEndedAction_GetsTheSameAnswer_WithAndWithoutItsPersonalData(
+        OrderActionLifecycleHarness.Reach ended, OrderActionExecutionOutcome? outcome)
+    {
+        await using var h = await OrderActionLifecycleHarness.StartAsync();
+        var id = await h.DriveToAsync(ended);
+        var row = h.Row(id);
+        if (outcome is not null) row.ExecutionOutcome = outcome;
+
+        // Alice requested it, so her own approval would show a rule that still looked at the requester.
+        async Task<OrderActionDecisionResult[]> AskAsync() =>
+        [
+            await h.ApproveAsync(id, TestCallers.Alice), await h.ApproveAsync(id, TestCallers.Bob),
+            await h.RejectAsync(id, TestCallers.Alice, "late"), await h.RejectAsync(id, TestCallers.Bob)
+        ];
+        var before = await AskAsync();
+
+        Assert.NotNull(row.RequestedByName);
+        foreach (var column in PersonalData) typeof(OA.OrderActionSagaState).GetProperty(column)!.SetValue(row, null);
+        row.PersonalDataRemovedAt = h.Clock.GetUtcNow();
+
+        Assert.Equal(before, await AskAsync());
+        Assert.False(h.AnyFaultPublished);
+        Assert.All(PersonalData, column => Assert.Null(typeof(OA.OrderActionSagaState).GetProperty(column)!.GetValue(h.Row(id))));
+    }
 }

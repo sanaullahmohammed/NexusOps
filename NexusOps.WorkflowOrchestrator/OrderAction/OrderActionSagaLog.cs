@@ -38,6 +38,14 @@ public static partial class OrderActionSagaLog
     [LoggerMessage(EventId = 3206, Level = LogLevel.Debug, Message = "order_action.sweep {Due}")]
     public static partial void Sweep(ILogger logger, int due);
 
+    /// <summary>A clean-up removed the personal data of ended actions whose retention time had passed (feature 041).</summary>
+    [LoggerMessage(EventId = 4111, Level = LogLevel.Information, Message = "order_action.personal_data_removed {Count}")]
+    public static partial void PersonalDataRemoved(ILogger logger, int count);
+
+    /// <summary>A clean-up did not finish. Carries the exception's type only.</summary>
+    [LoggerMessage(EventId = 4112, Level = LogLevel.Warning, Message = "order_action.cleanup_failed {ExceptionType}")]
+    public static partial void CleanupFailed(ILogger logger, string exceptionType);
+
     /// <summary>The saga recorded a <c>RequiresReconciliation</c> outcome (FR-011): an operator must act.</summary>
     [LoggerMessage(EventId = 3021, Level = LogLevel.Error, Message = "order_action.reconciliation_required {Reference} {OrderId} {ActionType} {Reason}")]
     public static partial void ReconciliationRequired(ILogger logger, Guid reference, string orderId, string actionType, string reason);

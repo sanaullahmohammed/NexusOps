@@ -15,8 +15,17 @@ namespace NexusOps.WorkflowOrchestrator.OrderInvestigation;
 /// </summary>
 public static class ServiceCollectionExtensions
 {
-    public static IBusRegistrationConfigurator AddOrderInvestigationSaga(this IBusRegistrationConfigurator configurator)
+    public static IBusRegistrationConfigurator AddOrderInvestigationSaga(this IBusRegistrationConfigurator configurator, IConfiguration configuration)
     {
+        // The time limit, the retention time and how often both are checked (feature 041). Registered here
+        // and not in Program.cs, so the one registration call still brings everything this saga needs; the
+        // configurator is an IServiceCollection.
+        var services = (IServiceCollection)configurator;
+        services.AddOrderInvestigationLifecycle(configuration);
+        services.AddScoped<IOrderInvestigationStore, OrderInvestigationStore>();
+        services.AddHostedService<OrderInvestigationSweep>();
+        services.AddHostedService<OrderInvestigationCleanup>();
+
         configurator.AddSagaStateMachine<OrderInvestigationSaga, OrderInvestigationSagaState>()
             .EntityFrameworkRepository(r =>
             {
