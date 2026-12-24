@@ -35,17 +35,38 @@ static int RunValidateOnly(string datasetPath)
     }
     catch (DatasetLoadException ex)
     {
-        ConsoleReport.WriteValidationFailures([new ValidationIssue(null, ex.Message)]);
+        ConsoleReport.WriteValidationFailures(Console.Out, [new ValidationIssue(null, ex.Message)]);
         return 1;
     }
 
-    var issues = DatasetValidator.Validate(cases);
+    var issues = DatasetValidator.Validate(cases).ToList();
+
+    Baseline? baseline = null;
+    var baselinePath = Baseline.PathBeside(datasetPath);
+    if (File.Exists(baselinePath))
+    {
+        try
+        {
+            baseline = Baseline.Load(baselinePath);
+            issues.AddRange(Baseline.Validate(baseline));
+        }
+        catch (DatasetLoadException ex)
+        {
+            issues.Add(new ValidationIssue(null, ex.Message));
+        }
+    }
+
     if (issues.Count > 0)
     {
-        ConsoleReport.WriteValidationFailures(issues);
+        ConsoleReport.WriteValidationFailures(Console.Out, issues);
         return 1;
     }
 
-    ConsoleReport.WriteValidationSuccess(cases.Count);
+    ConsoleReport.WriteValidationSuccess(Console.Out, cases.Count, cases.OfType<EvaluationCase>().Sum(c => c.AllTurns.Count));
+    if (baseline is not null)
+    {
+        ConsoleReport.WriteBaselineValid(Console.Out, baseline);
+    }
+
     return 0;
 }

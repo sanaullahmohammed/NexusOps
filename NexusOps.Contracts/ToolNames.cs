@@ -13,6 +13,15 @@ public static class ToolNames
         "Retrieve full details for a specific order by its order ID (e.g., ORD-0001). " +
         "Use when the user is checking the status of a single known order.";
 
+    public const string ListOrdersByStatus = "list_orders_by_status";
+    public const string ListOrdersByStatusDescription =
+        "List the orders in one status, or all orders when no status is given. " +
+        "Pass one status: pending, processing, shipped, delivered, delayed, cancelled, or refunded. " +
+        "Use when the user asks which orders are in a status, or for all orders. The result holds at most 50 orders and " +
+        "totalCount, the number of all matching orders. " +
+        "Not for delayed, missing, or payment-failed orders or for orders with problems in general " +
+        "(use investigate_order_anomaly), and not for one named order (use get_order_details).";
+
     public const string GetInventoryAlerts = "get_inventory_alerts";
     public const string GetInventoryAlertsDescription =
         "List products with stock below reorder threshold or at zero. " +

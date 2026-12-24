@@ -1,3 +1,4 @@
+using NexusOps.Contracts;
 using NexusOps.Contracts.Dtos;
 using NexusOps.ProductService.Data;
 
@@ -7,10 +8,9 @@ public static class ProductEndpoints
 {
     public static WebApplication MapProductEndpoints(this WebApplication app)
     {
-        app.MapGet("/products/{sku}", (string sku) =>
+        app.MapGet("/products/{sku}", (string sku, EvaluationFixtureSettings fixtures) =>
         {
-            var product = ProductStore.Products.FirstOrDefault(p =>
-                string.Equals(p.Sku, sku, StringComparison.OrdinalIgnoreCase));
+            var product = ProductStore.Find(sku, fixtures.Enabled);
 
             if (product is null)
             {

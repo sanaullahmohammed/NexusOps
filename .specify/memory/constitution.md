@@ -1,27 +1,28 @@
 <!--
 SYNC IMPACT REPORT
 ==================
-Version change: 2.0.0 → 2.1.0 (MINOR: Principle III gains one exception)
-Motivation: feature 032 (approval lifecycle) ends an action that nobody decided in time as expired, and
-  notifies operations of it. Principle III put every notification behind a human decision, and none
-  comes before an expiry. Feature 006 (its FR-014) requires a notification for every terminal outcome
-  of an action that reached a human decision point. On 2026-12-23 the maintainer chose to allow this
-  one kind of notification. The bump is MINOR, not PATCH, because it allows what the principle did not.
-Modified principles:
-  - III. Approval-Gated Side Effects: one bullet added, nothing removed
+Version change: 2.1.0 → 2.1.1 (PATCH: the client named in one row of Tech Stack Constraints)
+Motivation: the agent moved from Chat Completions to the Responses API (feature 037, research D12),
+  because newer models refuse tools together with reasoning on Chat Completions. Azure.AI.OpenAI 2.1.0
+  has no client for that API, so the row can no longer name AzureOpenAIClient. The provider stays Azure
+  AI Foundry, and no principle changes, so the bump is PATCH. The maintainer approved the wording on
+  2026-12-24.
+Modified principles: none
+Modified sections:
+  - Tech Stack Constraints: Model Provider, "AzureOpenAIClient" → "Responses API, OpenAI SDK"
 Added sections: none
 Removed sections: none
 Templates:
-  - .specify/templates/plan-template.md ✅ Principle III gate updated
+  - .specify/templates/plan-template.md ✅ No change required
   - .specify/templates/spec-template.md ✅ No change required
   - .specify/templates/tasks-template.md ✅ No change required
 Runtime guidance:
-  - CLAUDE.md ✅ constitution version, tension 1
-  - README.md, CLAUDE.md ✅ the sentences that say when a notification is sent, updated with feature
-    032's code (specs/032-approval-lifecycle/spec.md, FR-036)
+  - CLAUDE.md ✅ constitution version, tech stack, AgentHost's client
+  - README.md ✅ endpoint and reasoning effort
+  - ISSUES.md ⚠ four mentions of AzureOpenAIClient, updated on the register branch after feature 037
 Deferred TODOs: none
-Earlier versions: 2.0.0 (2026-12-23), Principle V redefined as Domain Isolation; 1.0.0 (2026-05-28),
-  initial ratification
+Earlier versions: 2.1.0 (2026-12-23), Principle III gains one exception; 2.0.0 (2026-12-23), Principle V
+  redefined as Domain Isolation; 1.0.0 (2026-05-28), initial ratification
 -->
 
 # NexusOps Constitution
@@ -120,7 +121,7 @@ without a constitution amendment:
 | Concern | Mandated Technology |
 |---|---|
 | AI Reasoning | Microsoft Agent Framework (`Microsoft.Agents.AI`) |
-| Model Provider | Azure AI Foundry (AzureOpenAIClient) |
+| Model Provider | Azure AI Foundry (Responses API, OpenAI SDK) |
 | App Orchestration | .NET Aspire |
 | Durable Orchestration | MassTransit + RabbitMQ |
 | Saga Persistence | PostgreSQL via Entity Framework Core |
@@ -163,4 +164,4 @@ stated principle, the constitution governs.
 - Complexity that violates a principle MUST be justified in the plan's Complexity Tracking table.
 - The constitution is the authoritative runtime guidance file referenced by `CLAUDE.md`.
 
-**Version**: 2.1.0 | **Ratified**: 2026-05-28 | **Last Amended**: 2026-12-23
+**Version**: 2.1.1 | **Ratified**: 2026-05-28 | **Last Amended**: 2026-12-24

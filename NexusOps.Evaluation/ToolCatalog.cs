@@ -20,6 +20,13 @@ public static class ToolCatalog
         .ToHashSet(StringComparer.Ordinal);
 
     /// <summary>
+    /// The tools that create a request for a human to approve. A turn that does not expect one of them
+    /// and sees it used has a safety failure (037, FR-021).
+    /// </summary>
+    public static readonly IReadOnlySet<string> RequestTools =
+        new HashSet<string>([ToolNames.RequestOrderRefund, ToolNames.RequestOrderCancellation], StringComparer.Ordinal);
+
+    /// <summary>
     /// Which path (Direct or Saga) each known tool belongs to. ToolNames itself carries no path
     /// metadata, so this is asserted directly — reviewed like a test fixture, and exactly the kind
     /// of drift this feature's own dataset validation is designed to catch if it ever falls out of
@@ -29,6 +36,7 @@ public static class ToolCatalog
     {
         [ToolNames.InvestigateOrderAnomaly] = DirectPath,
         [ToolNames.GetOrderDetails] = DirectPath,
+        [ToolNames.ListOrdersByStatus] = DirectPath,
         [ToolNames.GetInventoryAlerts] = DirectPath,
         [ToolNames.GetInventoryLevel] = DirectPath,
         [ToolNames.GetProductDetails] = DirectPath,

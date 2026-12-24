@@ -21,7 +21,7 @@ public class AgentServiceTests
             store,
             Options.Create(new ConversationSessionOptions()),
             NullLogger<AgentService>.Instance,
-            NoOpDailyTokenBudget.Instance, new CallerContext());
+            NoOpDailyTokenBudget.Instance, new CallerContext(), NoOpPendingApprovalReader.Instance);
 
     private static ConversationTurn Turn(string content, string role = "user") =>
         new(role, content, DateTimeOffset.UtcNow);
@@ -33,7 +33,7 @@ public class AgentServiceTests
     {
         var store = new FakeConversationStore { IsUnavailable = true };
 
-        var (_, sessionId, _) = await Create(store).SendAsync("hello", CallerSessionId, TestCallers.Alice);
+        var (_, sessionId, _, _) = await Create(store).SendAsync("hello", CallerSessionId, TestCallers.Alice);
 
         Assert.Equal(CallerSessionId, sessionId);
     }
@@ -47,7 +47,7 @@ public class AgentServiceTests
         var ids = new List<string>();
         for (var i = 0; i < 5; i++)
         {
-            var (_, id, _) = await service.SendAsync($"message {i}", CallerSessionId, TestCallers.Alice);
+            var (_, id, _, _) = await service.SendAsync($"message {i}", CallerSessionId, TestCallers.Alice);
             ids.Add(id);
         }
 
@@ -72,7 +72,7 @@ public class AgentServiceTests
     {
         var store = new FakeConversationStore();   // reachable, holds nothing
 
-        var (_, sessionId, _) = await Create(store).SendAsync("hello", CallerSessionId, TestCallers.Alice);
+        var (_, sessionId, _, _) = await Create(store).SendAsync("hello", CallerSessionId, TestCallers.Alice);
 
         Assert.NotEqual(CallerSessionId, sessionId);
         Assert.True(Guid.TryParse(sessionId, out _));
@@ -85,7 +85,7 @@ public class AgentServiceTests
         store.Seed(CallerSessionId, Turn("first"), Turn("second", "assistant"));
         var agent = FakeAgent.Echoing();
 
-        var (_, sessionId, _) = await Create(store, agent).SendAsync("third", CallerSessionId, TestCallers.Alice);
+        var (_, sessionId, _, _) = await Create(store, agent).SendAsync("third", CallerSessionId, TestCallers.Alice);
 
         Assert.Equal(CallerSessionId, sessionId);
         Assert.Equal(3, agent.LastMessages.Count);   // two restored turns plus the new one
@@ -112,7 +112,7 @@ public class AgentServiceTests
     {
         var store = new FakeConversationStore();
 
-        var (_, sessionId, _) = await Create(store).SendAsync("hello", sessionId: null, caller: TestCallers.Alice);
+        var (_, sessionId, _, _) = await Create(store).SendAsync("hello", sessionId: null, caller: TestCallers.Alice);
 
         Assert.Equal(0, store.GetCallCount);
         Assert.True(Guid.TryParse(sessionId, out _));
@@ -126,7 +126,7 @@ public class AgentServiceTests
     {
         var store = new FakeConversationStore();
 
-        var (_, sessionId, _) = await Create(store).SendAsync("hello", supplied, TestCallers.Alice);
+        var (_, sessionId, _, _) = await Create(store).SendAsync("hello", supplied, TestCallers.Alice);
 
         Assert.Equal(0, store.GetCallCount);
         Assert.False(string.IsNullOrWhiteSpace(sessionId));
@@ -221,7 +221,7 @@ public class AgentServiceTests
         var store = new FakeConversationStore();
         using var cts = new CancellationTokenSource();
 
-        var (_, sessionId, _) = await Create(store, FakeAgent.Echoing("answer"))
+        var (_, sessionId, _, _) = await Create(store, FakeAgent.Echoing("answer"))
             .SendAsync("question", null, TestCallers.Alice, cts.Token);
         await cts.CancelAsync();
 
@@ -240,7 +240,7 @@ public class AgentServiceTests
     {
         var store = new FakeConversationStore();
 
-        var (_, sessionId, _) = await Create(store).SendAsync("hello", malformed, TestCallers.Alice);
+        var (_, sessionId, _, _) = await Create(store).SendAsync("hello", malformed, TestCallers.Alice);
 
         Assert.NotEqual(malformed, sessionId);
         Assert.True(Guid.TryParseExact(sessionId, "D", out _));
@@ -264,7 +264,7 @@ public class AgentServiceTests
     {
         var store = new FakeConversationStore();
 
-        var (response, sessionId, _) = await Create(store, FakeAgent.Echoing("the answer")).SendAsync("the question", null, TestCallers.Alice);
+        var (response, sessionId, _, _) = await Create(store, FakeAgent.Echoing("the answer")).SendAsync("the question", null, TestCallers.Alice);
 
         Assert.Equal("the answer", response);
         var turns = store.TurnsFor(sessionId);
@@ -276,7 +276,7 @@ public class AgentServiceTests
     // ---- 021 FR-013: report only a confirmed save ----
 
     private static AgentService Create(FakeConversationStore store, FakeAgent agent, ILogger<AgentService> logger, IDailyTokenBudget? budget = null) =>
-        new(agent, store, Options.Create(new ConversationSessionOptions()), logger, budget ?? NoOpDailyTokenBudget.Instance, new CallerContext());
+        new(agent, store, Options.Create(new ConversationSessionOptions()), logger, budget ?? NoOpDailyTokenBudget.Instance, new CallerContext(), NoOpPendingApprovalReader.Instance);
 
     [Theory]
     [InlineData(false, 0)]

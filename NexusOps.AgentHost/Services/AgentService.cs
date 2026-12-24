@@ -4,6 +4,7 @@ using Microsoft.Extensions.Options;
 using NexusOps.AgentHost.Authentication;
 using NexusOps.AgentHost.Configuration;
 using NexusOps.AgentHost.Guardrails;
+using NexusOps.Contracts.Dtos;
 using NexusOps.Contracts.Identity;
 
 namespace NexusOps.AgentHost.Services;
@@ -16,8 +17,9 @@ public sealed class AgentService : IAgentService
     private readonly ILogger<AgentService> _logger;
     private readonly IDailyTokenBudget _tokenBudget;
     private readonly ICallerContext _callerContext;
+    private readonly IPendingApprovalReader _approvalReader;
 
-    public AgentService(AIAgent agent, IConversationStore store, IOptions<ConversationSessionOptions> sessionOptions, ILogger<AgentService> logger, IDailyTokenBudget tokenBudget, ICallerContext callerContext)
+    public AgentService(AIAgent agent, IConversationStore store, IOptions<ConversationSessionOptions> sessionOptions, ILogger<AgentService> logger, IDailyTokenBudget tokenBudget, ICallerContext callerContext, IPendingApprovalReader approvalReader)
     {
         _agent = agent;
         _store = store;
@@ -25,9 +27,10 @@ public sealed class AgentService : IAgentService
         _logger = logger;
         _tokenBudget = tokenBudget;
         _callerContext = callerContext;
+        _approvalReader = approvalReader;
     }
 
-    public async Task<(string Response, string SessionId, IReadOnlyList<string> ToolsInvoked)> SendAsync(string prompt, string? sessionId, CallerIdentity caller, CancellationToken cancellationToken = default)
+    public async Task<ChatTurnResult> SendAsync(string prompt, string? sessionId, CallerIdentity caller, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(caller);
         var options = _sessionOptions.Value;
@@ -50,6 +53,7 @@ public sealed class AgentService : IAgentService
 
         string responseText;
         IReadOnlyList<string> toolsInvoked;
+        IReadOnlyList<PendingApproval> pendingApprovals;
         try
         {
             // Feature 025 (research D8): the caller is current for the model run and nothing else, so a
@@ -63,6 +67,7 @@ public sealed class AgentService : IAgentService
 
             responseText = agentResponse.ToString();
             toolsInvoked = ExtractToolsInvoked(agentResponse.Messages);
+            pendingApprovals = _approvalReader.Read(agentResponse.Messages);
             // 018 FR-006: charge the daily budget for a call that has now been paid for.
             await _tokenBudget.RecordAsync(TokensCharged(agentResponse.Usage, messages, responseText));
         }
@@ -100,7 +105,7 @@ public sealed class AgentService : IAgentService
             _logger.LogDebug("session.history_saved {SessionIdPrefix} {TurnCount} {Timestamp}", SessionLogToken.For(activeSessionId), savedCount, DateTimeOffset.UtcNow);
         }
 
-        return (responseText, activeSessionId, toolsInvoked);
+        return new ChatTurnResult(responseText, activeSessionId, toolsInvoked, pendingApprovals);
     }
 
     /// <summary>

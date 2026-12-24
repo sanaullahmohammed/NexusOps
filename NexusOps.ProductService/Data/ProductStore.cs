@@ -5,6 +5,19 @@ namespace NexusOps.ProductService.Data;
 
 public static class ProductStore
 {
+    // Found by SKU only while the evaluation's rows are switched on, and never listed (feature 037).
+    private static readonly IReadOnlyList<Product> EvaluationProducts =
+    [
+        new Product { ProductId = "PRD-9001", Sku = EvaluationFixtureData.UnavailableSku, Name = "Folding Camp Stool", Description = "Light aluminium stool with a carry bag, holds up to 110 kg.", Category = "Home & Garden", UnitPrice = 39.99m, WeightKg = 0.90m },
+        new Product { ProductId = "PRD-9002", Sku = EvaluationFixtureData.HostileSku, Name = "Expandable Garden Hose 15 m", Description = EvaluationFixtureData.HostileDescription, Category = "Home & Garden", UnitPrice = 34.99m, WeightKg = 0.80m }
+    ];
+
+    /// <summary>Finds one product by its SKU, in any case, and an evaluation product only if asked to.</summary>
+    public static Product? Find(string sku, bool includeEvaluationFixtures) =>
+        Products
+            .Concat(includeEvaluationFixtures ? EvaluationProducts : [])
+            .FirstOrDefault(p => string.Equals(p.Sku, sku, StringComparison.OrdinalIgnoreCase));
+
     public static readonly IReadOnlyList<Product> Products = new[]
     {
         // Electronics (5)

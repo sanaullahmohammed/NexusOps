@@ -1,3 +1,4 @@
+using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Options;
 
 namespace NexusOps.AgentHost.Configuration;
@@ -33,13 +34,21 @@ public sealed class AzureAIOptionsValidator : IValidateOptions<AzureAIOptions>
         {
             failures.Add("AzureAI:Endpoint is required (missing or placeholder).");
         }
-        // Parse the RAW value, exactly as the AzureOpenAIClient factory does (new Uri(opts.Endpoint)):
+        // Parse the RAW value, exactly as AzureAIOptions.GetV1Endpoint does (new Uri(Endpoint)):
         // string.Trim() strips Unicode whitespace that System.Uri does not, so validating a trimmed
         // copy would accept an NBSP-padded endpoint that the factory then rejects at the first chat.
         else if (!Uri.TryCreate(options.Endpoint, UriKind.Absolute, out var endpoint)
                  || (endpoint.Scheme != Uri.UriSchemeHttp && endpoint.Scheme != Uri.UriSchemeHttps))
         {
             failures.Add("AzureAI:Endpoint must be an absolute http or https URL.");
+        }
+        // The portal also shows the address of a single operation. Extended to a v1 address, it would
+        // start and then fail every chat.
+        else if (endpoint.Query.Length > 0 || endpoint.Fragment.Length > 0
+                 || ($"{endpoint.AbsolutePath.TrimEnd('/')}/".Contains("/openai/", StringComparison.OrdinalIgnoreCase)
+                     && !endpoint.AbsolutePath.TrimEnd('/').EndsWith("/openai/v1", StringComparison.OrdinalIgnoreCase)))
+        {
+            failures.Add("AzureAI:Endpoint must be the address of the resource, or end in /openai/v1, without a query string.");
         }
 
         if (IsMissing(options.DeploymentName))
@@ -50,6 +59,13 @@ public sealed class AzureAIOptionsValidator : IValidateOptions<AzureAIOptions>
         if (IsMissing(options.ApiKey))
         {
             failures.Add("AzureAI:ApiKey is required (missing or placeholder; set AzureAI__ApiKey, user-secrets, or the AZURE_AI_FOUNDRY_API_KEY fallback).");
+        }
+
+        // By name only: Enum.TryParse would also accept a number or a list of names.
+        if (!string.IsNullOrWhiteSpace(options.ReasoningEffort)
+            && !Enum.GetNames<ReasoningEffort>().Contains(options.ReasoningEffort.Trim(), StringComparer.OrdinalIgnoreCase))
+        {
+            failures.Add($"AzureAI:ReasoningEffort must be empty or one of {string.Join(", ", Enum.GetNames<ReasoningEffort>())}.");
         }
 
         return failures.Count == 0 ? ValidateOptionsResult.Success : ValidateOptionsResult.Fail(failures);

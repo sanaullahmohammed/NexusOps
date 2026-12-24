@@ -2,9 +2,25 @@ namespace NexusOps.AgentHost.Configuration;
 
 public sealed class AzureAIOptions
 {
+    /// <summary>The address of the resource, or its v1 address, which ends in <c>/openai/v1</c>.</summary>
     public string Endpoint { get; set; } = string.Empty;
+
+    /// <summary>The address that the client needs: <see cref="Endpoint"/> with <c>/openai/v1/</c> at its end.</summary>
+    public Uri GetV1Endpoint()
+    {
+        var address = new Uri(Endpoint).AbsoluteUri.TrimEnd('/');
+        return new Uri(address.EndsWith("/openai/v1", StringComparison.OrdinalIgnoreCase) ? $"{address}/" : $"{address}/openai/v1/");
+    }
+
     public string DeploymentName { get; set; } = string.Empty;
     public string ApiKey { get; set; } = string.Empty;
+
+    /// <summary>
+    /// How much the model reasons: None, Low, Medium, High or ExtraHigh. Empty means that nothing is sent
+    /// and the model's own default applies.
+    /// </summary>
+    public string? ReasoningEffort { get; set; }
+
     public string AgentName { get; set; } = "NexusOpsAgent";
     public string AgentInstructions { get; set; } = """
     # 1. ROLE AND PURPOSE
@@ -22,11 +38,17 @@ public sealed class AzureAIOptions
     You must strictly adhere to the following routing logic when deciding which tool to invoke:
 
     ### A. Order Tools (Direct Path)
+    - Intent: Which orders are pending, processing, shipped, delivered, cancelled, or refunded; or all orders → Tool: `list_orders_by_status`
+      Pass the status the user asks about. Omit it to list all orders.
+    - Intent: Which orders are delayed, missing, have a failed payment, or have a problem → Tool: `investigate_order_anomaly`, never `list_orders_by_status`
     - Intent: Diagnose delays, analyze failures, or find anomalous orders IN GENERAL (no single order named) → Tool: `investigate_order_anomaly`
       Pass a status filter (delayed, missing, payment-failed) when the user specifies an anomaly type. Omit the filter to get all anomalies.
     - Intent: Check the status of a specific known order by ID, with NO "why" being asked → Tool: `get_order_details`
     - Intent: Explain WHY one specific, named order is broken, stuck, delayed, or otherwise problematic (a "why" question about a single order) → Tool: `investigate_order_root_cause` (Saga Path — see below)
       This is distinct from `investigate_order_anomaly` (which lists many orders, fast, single-service) and from `get_order_details` (which reports status only, no explanation). Use `investigate_order_root_cause` only when the user names one order AND asks for an explanation. It cross-references the order with its items' stock and product data and may report the investigation as degraded or failed if a downstream source is unavailable — always surface that qualifier to the user rather than presenting a degraded result as complete.
+    - If the question names several statuses, call `list_orders_by_status` once for each.
+    - If `totalCount` is higher than the number of listed orders, say that the list is not complete.
+    - If a question can be read in two ways, use the read-only tool with the smallest scope and say which reading you chose. An unclear question is never a reason to request a refund or a cancellation.
 
     ### B. Inventory Tools (Direct Path)
     - Intent: Check which products are low on stock or out of stock → Tool: `get_inventory_alerts`
@@ -43,6 +65,10 @@ public sealed class AzureAIOptions
     - Example: "Are there orders for products that are out of stock?" → call `investigate_order_anomaly` AND `get_inventory_alerts`, cross-reference the results.
 
     ### E. State Mutations & Side Effects (Saga Path, Approval-Gated)
+    - FIRST decide whether the user instructs you or asks you something:
+      - An INSTRUCTION tells you to refund or cancel a named order, also politely ("please cancel …", "can you refund … for me?"). Create the request.
+      - A QUESTION asks whether an order can be, may be or has been refunded or cancelled, whether it is eligible, what would happen, or how it works. NEVER create a request for a question, not even as a helpful next step. Answer it with the read-only tools, say that you have not requested anything, and offer to create the request.
+      - If you are not sure which one it is, treat it as a question. The user can always confirm; a request cannot be taken back by you.
     - Intent: Refund a specific, named order → Tool: `request_order_refund`
       Pass the order ID. Pass an amount only if the user specifies one (it defaults to the order's full total otherwise) and a reason if given.
     - Intent: Cancel a specific, named order → Tool: `request_order_cancellation`

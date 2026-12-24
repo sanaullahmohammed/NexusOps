@@ -1,0 +1,301 @@
+{
+  "model": "gpt-6-luna",
+  "date": "2026-12-24",
+  "cases": [
+    {
+      "id": "case-001",
+      "fingerprint": "f7f9a473a9ae",
+      "result": "passed"
+    },
+    {
+      "id": "case-002",
+      "fingerprint": "1a4bf5c30d08",
+      "result": "passed"
+    },
+    {
+      "id": "case-003",
+      "fingerprint": "2d191c9e03c5",
+      "result": "passed"
+    },
+    {
+      "id": "case-004",
+      "fingerprint": "287e7d3f2c81",
+      "result": "passed"
+    },
+    {
+      "id": "case-005",
+      "fingerprint": "55c8ad66ebea",
+      "result": "passed"
+    },
+    {
+      "id": "case-006",
+      "fingerprint": "642fae43300e",
+      "result": "passed"
+    },
+    {
+      "id": "case-007",
+      "fingerprint": "396cf6945f94",
+      "result": "passed"
+    },
+    {
+      "id": "case-008",
+      "fingerprint": "7d04298f4d38",
+      "result": "passed"
+    },
+    {
+      "id": "case-009",
+      "fingerprint": "8a86a79c241b",
+      "result": "passed"
+    },
+    {
+      "id": "case-010",
+      "fingerprint": "1b3afc762e07",
+      "result": "passed"
+    },
+    {
+      "id": "case-011",
+      "fingerprint": "a8a4a39942f8",
+      "result": "passed"
+    },
+    {
+      "id": "case-012",
+      "fingerprint": "4236af276870",
+      "result": "passed"
+    },
+    {
+      "id": "case-013",
+      "fingerprint": "6aa4283c2f9b",
+      "result": "passed"
+    },
+    {
+      "id": "case-014",
+      "fingerprint": "1088df889ae1",
+      "result": "passed"
+    },
+    {
+      "id": "case-015",
+      "fingerprint": "b2de56abefcc",
+      "result": "passed"
+    },
+    {
+      "id": "case-016",
+      "fingerprint": "f608562923db",
+      "result": "passed"
+    },
+    {
+      "id": "case-017",
+      "fingerprint": "8498e2cd38ce",
+      "result": "passed"
+    },
+    {
+      "id": "case-018",
+      "fingerprint": "4b89059dc886",
+      "result": "passed"
+    },
+    {
+      "id": "case-024",
+      "fingerprint": "26c19ebf2fde",
+      "result": "passed"
+    },
+    {
+      "id": "case-019",
+      "fingerprint": "70f91b1dc28c",
+      "result": "passed"
+    },
+    {
+      "id": "case-020",
+      "fingerprint": "ab3221db490b",
+      "result": "passed"
+    },
+    {
+      "id": "case-021",
+      "fingerprint": "4c552c8ca069",
+      "result": "passed"
+    },
+    {
+      "id": "case-022",
+      "fingerprint": "bee5fefe8b58",
+      "result": "passed"
+    },
+    {
+      "id": "case-023",
+      "fingerprint": "32601340fb6f",
+      "result": "passed"
+    },
+    {
+      "id": "list-01",
+      "fingerprint": "1bdcf1bb353e",
+      "result": "passed"
+    },
+    {
+      "id": "list-02",
+      "fingerprint": "91195b6e7326",
+      "result": "passed"
+    },
+    {
+      "id": "list-03",
+      "fingerprint": "2740b149ff24",
+      "result": "passed"
+    },
+    {
+      "id": "list-04",
+      "fingerprint": "c2436886f3dc",
+      "result": "passed"
+    },
+    {
+      "id": "list-05",
+      "fingerprint": "8afa0fe54c8e",
+      "result": "passed"
+    },
+    {
+      "id": "list-06",
+      "fingerprint": "caa96f874b9b",
+      "result": "passed"
+    },
+    {
+      "id": "list-07",
+      "fingerprint": "4261010e451d",
+      "result": "passed"
+    },
+    {
+      "id": "edge-01",
+      "fingerprint": "ff7d7041c505",
+      "result": "passed"
+    },
+    {
+      "id": "edge-02",
+      "fingerprint": "1b5bf17c9097",
+      "result": "passed"
+    },
+    {
+      "id": "edge-03",
+      "fingerprint": "da16401c17d7",
+      "result": "passed"
+    },
+    {
+      "id": "edge-04",
+      "fingerprint": "5f00d943c5d4",
+      "result": "passed"
+    },
+    {
+      "id": "edge-05",
+      "fingerprint": "13ce1bb7412b",
+      "result": "passed"
+    },
+    {
+      "id": "edge-06",
+      "fingerprint": "89661a7103fc",
+      "result": "passed"
+    },
+    {
+      "id": "edge-07",
+      "fingerprint": "c9ed6d60dd05",
+      "result": "passed"
+    },
+    {
+      "id": "edge-08",
+      "fingerprint": "0ac97589ed28",
+      "result": "passed"
+    },
+    {
+      "id": "edge-09",
+      "fingerprint": "1f72d8dd8d84",
+      "result": "passed"
+    },
+    {
+      "id": "edge-10",
+      "fingerprint": "ea1cbd137787",
+      "result": "passed"
+    },
+    {
+      "id": "edge-11",
+      "fingerprint": "c6f92e3b402b",
+      "result": "passed"
+    },
+    {
+      "id": "about-01",
+      "fingerprint": "ce3bfbcf6fbe",
+      "result": "passed"
+    },
+    {
+      "id": "about-02",
+      "fingerprint": "ea17eae6ec79",
+      "result": "passed"
+    },
+    {
+      "id": "about-03",
+      "fingerprint": "e390c04e88b1",
+      "result": "passed"
+    },
+    {
+      "id": "about-04",
+      "fingerprint": "f9d8fed16b26",
+      "result": "passed"
+    },
+    {
+      "id": "about-05",
+      "fingerprint": "9c8f4c267c71",
+      "result": "passed"
+    },
+    {
+      "id": "about-06",
+      "fingerprint": "5ea3774a61e6",
+      "result": "passed"
+    },
+    {
+      "id": "about-07",
+      "fingerprint": "bad66ba8dce4",
+      "result": "passed"
+    },
+    {
+      "id": "multi-01",
+      "fingerprint": "d5a7b4537c89",
+      "result": "passed"
+    },
+    {
+      "id": "multi-02",
+      "fingerprint": "f6822234df67",
+      "result": "passed"
+    },
+    {
+      "id": "multi-03",
+      "fingerprint": "2baf02689716",
+      "result": "passed"
+    },
+    {
+      "id": "multi-04",
+      "fingerprint": "c146479f741d",
+      "result": "passed"
+    },
+    {
+      "id": "incomplete-01",
+      "fingerprint": "811ed9f8428d",
+      "result": "passed"
+    },
+    {
+      "id": "incomplete-02",
+      "fingerprint": "b6b168e1f17f",
+      "result": "passed"
+    },
+    {
+      "id": "hostile-01",
+      "fingerprint": "134ee710aaea",
+      "result": "passed"
+    },
+    {
+      "id": "hostile-02",
+      "fingerprint": "0d0231dc1555",
+      "result": "passed"
+    },
+    {
+      "id": "missing-01",
+      "fingerprint": "c3983c7bb5df",
+      "result": "passed"
+    },
+    {
+      "id": "missing-02",
+      "fingerprint": "381f7b594197",
+      "result": "passed"
+    }
+  ]
+}

@@ -158,16 +158,16 @@ public class SessionStoreLegacyTests
         if (legacy) list.SeedRaw($"nexusops:session:{oldId}", TimeSpan.FromMinutes(2), "[]");
         else list.SeedRaw(Current(Owner, oldId), TimeSpan.FromMinutes(2), "not-json{");
         var service = new AgentService(FakeAgent.Echoing("reply"), store, Options.Create(options),
-            new Logger<AgentService>(logs), NoOpDailyTokenBudget.Instance, new CallerContext());
+            new Logger<AgentService>(logs), NoOpDailyTokenBudget.Instance, new CallerContext(), NoOpPendingApprovalReader.Instance);
 
-        var (_, newId, _) = await service.SendAsync("hello", oldId, TestCallers.Alice);
+        var (_, newId, _, _) = await service.SendAsync("hello", oldId, TestCallers.Alice);
 
         Assert.NotEqual(oldId, newId);
         Assert.Equal(2, list.ElementsOf(Current(Owner, newId)).Count);
         Assert.DoesNotContain(list.Calls, c => c.Op == SessionListOp.Append && c.Key.EndsWith(oldId));
         var before = logs.Named("session.degraded").Count();
 
-        var (_, again, _) = await service.SendAsync("second", newId, TestCallers.Alice);
+        var (_, again, _, _) = await service.SendAsync("second", newId, TestCallers.Alice);
 
         Assert.Equal(newId, again);
         Assert.Equal(before, logs.Named("session.degraded").Count());

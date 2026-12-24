@@ -1,6 +1,8 @@
+using NexusOps.Contracts;
 using NexusOps.Contracts.Dtos;
 using NexusOps.OrderService.Anomalies;
 using NexusOps.OrderService.Data;
+using NexusOps.OrderService.Listing;
 
 namespace NexusOps.OrderService.Endpoints;
 
@@ -8,6 +10,26 @@ public static class OrderEndpoints
 {
     public static WebApplication MapOrderEndpoints(this WebApplication app)
     {
+        app.MapGet("/orders", (string? status, TimeProvider timeProvider, OrderMutationOverlay overlay) =>
+        {
+            Models.OrderStatus? filter = null;
+
+            if (!string.IsNullOrWhiteSpace(status))
+            {
+                if (!OrderListingSelector.TryParseStatus(status, out var parsed))
+                {
+                    return Results.BadRequest(
+                        $"Unknown order status '{status}'. Valid values are: {string.Join(", ", OrderStatusNames.All)}.");
+                }
+
+                filter = parsed;
+            }
+
+            var today = DateOnly.FromDateTime(timeProvider.GetUtcNow().UtcDateTime);
+            var orders = OrderStore.GetOrders(today).Select(o => o.ApplyOverlay(overlay));
+            return Results.Ok(OrderListingSelector.Select(orders, filter));
+        });
+
         app.MapGet("/orders/anomalies", (string? status, TimeProvider timeProvider, OrderMutationOverlay overlay) =>
         {
             Models.AnomalyReason? filter = null;
@@ -40,12 +62,11 @@ public static class OrderEndpoints
             return Results.Ok(AnomalySelector.Select(orders, filter, today));
         });
 
-        app.MapGet("/orders/{orderId}", (string orderId, TimeProvider timeProvider, OrderMutationOverlay overlay) =>
+        app.MapGet("/orders/{orderId}", (string orderId, TimeProvider timeProvider, OrderMutationOverlay overlay, EvaluationFixtureSettings fixtures) =>
         {
             var today = DateOnly.FromDateTime(timeProvider.GetUtcNow().UtcDateTime);
 
-            var order = OrderStore.GetOrders(today).FirstOrDefault(o =>
-                string.Equals(o.OrderId, orderId, StringComparison.OrdinalIgnoreCase));
+            var order = OrderStore.Find(today, orderId, fixtures.Enabled);
 
             if (order is null)
             {

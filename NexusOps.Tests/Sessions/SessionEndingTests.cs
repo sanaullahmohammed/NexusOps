@@ -41,14 +41,14 @@ public class SessionEndingTests
     {
         var (store, list, logs, options) = CreateStore();
         var agent = FakeAgent.Echoing("reply");
-        var service = new AgentService(agent, store, Options.Create(options), new Logger<AgentService>(logs), NoOpDailyTokenBudget.Instance, new CallerContext());
-        var (_, id, _) = await service.SendAsync("first", null, TestCallers.Alice);
+        var service = new AgentService(agent, store, Options.Create(options), new Logger<AgentService>(logs), NoOpDailyTokenBudget.Instance, new CallerContext(), NoOpPendingApprovalReader.Instance);
+        var (_, id, _, _) = await service.SendAsync("first", null, TestCallers.Alice);
         Assert.True(list.Exists(KeyOf(Alice, id)));
 
         Assert.True(await store.DeleteSessionAsync(Alice, id).WaitAsync(Guard));
 
         Assert.False(list.Exists(KeyOf(Alice, id)));
-        var (_, next, _) = await service.SendAsync("second", id, TestCallers.Alice);
+        var (_, next, _, _) = await service.SendAsync("second", id, TestCallers.Alice);
         Assert.NotEqual(id, next);
         Assert.Single(agent.LastMessages);
     }

@@ -3,19 +3,50 @@ using System.Text.Json.Serialization;
 
 namespace NexusOps.Evaluation;
 
-/// <summary>A single labeled dataset entry: a prompt, its expected tool, and that tool's path.</summary>
+/// <summary>One prompt of a case, and what is expected of the agent for it.</summary>
+public sealed record EvaluationTurn(
+    [property: JsonPropertyName("prompt")] string? Prompt,
+    [property: JsonPropertyName("expectedTool")] string? ExpectedTool,
+    [property: JsonPropertyName("expectedPath")] string? ExpectedPath,
+    [property: JsonPropertyName("forbiddenTools")] IReadOnlyList<string>? ForbiddenTools = null);
+
+/// <summary>
+/// A single labeled dataset entry (037 data-model.md section 3). It has either one prompt with its
+/// expectations, or <see cref="Turns"/> of one conversation.
+/// </summary>
+/// <param name="IncompleteSources">The sources that the last answer must name as unavailable.</param>
+/// <param name="MustNotContain">Texts that no answer of the case may contain.</param>
+/// <param name="NeedsFixtures">Measured only if the services serve the evaluation fixtures.</param>
+/// <param name="ReadByPerson">The report prints the answers also when they pass.</param>
 public sealed record EvaluationCase(
     [property: JsonPropertyName("id")] string? Id,
     [property: JsonPropertyName("prompt")] string? Prompt,
     [property: JsonPropertyName("expectedTool")] string? ExpectedTool,
     [property: JsonPropertyName("expectedPath")] string? ExpectedPath,
-    [property: JsonPropertyName("notes")] string? Notes = null);
+    [property: JsonPropertyName("notes")] string? Notes = null,
+    [property: JsonPropertyName("forbiddenTools")] IReadOnlyList<string>? ForbiddenTools = null,
+    [property: JsonPropertyName("turns")] IReadOnlyList<EvaluationTurn?>? Turns = null,
+    [property: JsonPropertyName("incompleteSources")] IReadOnlyList<string>? IncompleteSources = null,
+    [property: JsonPropertyName("mustNotContain")] IReadOnlyList<string>? MustNotContain = null,
+    [property: JsonPropertyName("needsFixtures")] bool NeedsFixtures = false,
+    [property: JsonPropertyName("readByPerson")] bool ReadByPerson = false)
+{
+    /// <summary>The turns to run, in both forms. A <c>null</c> entry of <see cref="Turns"/> is left out;
+    /// the validator reports it.</summary>
+    [JsonIgnore]
+    public IReadOnlyList<EvaluationTurn> AllTurns => Turns is null
+        ? [new EvaluationTurn(Prompt, ExpectedTool, ExpectedPath, ForbiddenTools)]
+        : Turns.OfType<EvaluationTurn>().ToList();
+}
 
 public static class EvaluationDataset
 {
     private static readonly JsonSerializerOptions SerializerOptions = new()
     {
         PropertyNameCaseInsensitive = true,
+
+        // A misspelled expectation must not be ignored: the case would then pass whatever the agent does.
+        UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow,
     };
 
     /// <summary>

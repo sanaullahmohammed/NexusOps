@@ -1,4 +1,5 @@
 using MassTransit;
+using NexusOps.Contracts;
 using NexusOps.Contracts.Dtos;
 using NexusOps.Contracts.Messages;
 using NexusOps.OrderService.Data;
@@ -9,13 +10,15 @@ namespace NexusOps.OrderService.Consumers;
 /// Answers the fan-out coordinator's order lookup for a root-cause investigation. Responds rather
 /// than publishes — this leg of the fan-out is request/response (saga-message-contracts.md, Leg 3).
 /// </summary>
-public sealed class RequestOrderFindingConsumer(TimeProvider timeProvider, OrderMutationOverlay overlay) : IConsumer<RequestOrderFinding>
+public sealed class RequestOrderFindingConsumer(
+    TimeProvider timeProvider,
+    OrderMutationOverlay overlay,
+    EvaluationFixtureSettings? fixtures = null) : IConsumer<RequestOrderFinding>
 {
     public Task Consume(ConsumeContext<RequestOrderFinding> context)
     {
         var today = DateOnly.FromDateTime(timeProvider.GetUtcNow().UtcDateTime);
-        var order = OrderStore.GetOrders(today).FirstOrDefault(o =>
-            string.Equals(o.OrderId, context.Message.OrderId, StringComparison.OrdinalIgnoreCase));
+        var order = OrderStore.Find(today, context.Message.OrderId, fixtures?.Enabled is true);
 
         if (order is null)
         {

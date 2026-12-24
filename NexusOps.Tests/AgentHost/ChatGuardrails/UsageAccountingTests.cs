@@ -23,7 +23,8 @@ public class UsageAccountingTests
             Options.Create(new ConversationSessionOptions()),
             NullLogger<AgentService>.Instance,
             _budget,
-            new CallerContext());
+            new CallerContext(),
+            NoOpPendingApprovalReader.Instance);
 
     [Fact]
     public async Task TheProvidersTotal_IsCharged_WhenReported()

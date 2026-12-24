@@ -176,11 +176,11 @@ public class SessionStoreBoundTests
         var (store, list, logs, options) = Create(50);
         foreach (var op in Enum.GetValues<SessionListOp>()) list.HangOn(op);
         var agent = FakeAgent.Echoing("hello");
-        var service = new AgentService(agent, store, Options.Create(options), NullLogger<AgentService>.Instance, NoOpDailyTokenBudget.Instance, new CallerContext());
+        var service = new AgentService(agent, store, Options.Create(options), NullLogger<AgentService>.Instance, NoOpDailyTokenBudget.Instance, new CallerContext(), NoOpPendingApprovalReader.Instance);
         var id = Guid.NewGuid().ToString();
 
         var started = DateTime.UtcNow;
-        var (response, sessionId, _) = await service.SendAsync("hi", id, TestCallers.Alice).WaitAsync(Guard);
+        var (response, sessionId, _, _) = await service.SendAsync("hi", id, TestCallers.Alice).WaitAsync(Guard);
 
         Assert.Equal("hello", response);
         Assert.Equal(id, sessionId);
