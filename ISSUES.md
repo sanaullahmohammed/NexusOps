@@ -16,7 +16,8 @@ entries accepted, [QUA-11](#qua-11) added): `b6571b7` (2026-12-23) - **Eighth pa
 ([QUA-12](#qua-12) added; feature 032's #179 closes the last four open entries): `2868046` (2026-12-23) - **Ninth pass**
 ([REL-13](#rel-13), [QUA-13](#qua-13), from unticked tasks in old specs): `036c0bf` (2026-12-23) - **Tenth pass**
 ([SEC-10](#sec-10), [REL-14](#rel-14), [REL-15](#rel-15), from unticked checklist questions in old
-specs): `fea3b76` (2026-12-23)
+specs): `fea3b76` (2026-12-23) - **Eleventh pass**
+([QUA-14](#qua-14) added; feature 037's #185 closes four entries, and [QUA-2](#qua-2) in part): `890bdd1` (2026-12-24)
 
 **Verification at first-pass audit time:** `dotnet build` clean · unit tests 174/174 · integration
 tests 4/4 · live evaluation 24/24 (100%) against the full Aspire stack on `gpt-5.4-nano`. Not
@@ -34,13 +35,15 @@ operations checklist, read against the code at `2868046` (unit tests 863/863 and
 that content, before the merge). The ninth pass's two entries come from tasks left unticked in features 001
 and 006, read against the code at `036c0bf`; nothing was run for them. The tenth pass's three come from the
 checklist questions left unticked in eight specs, read against the code at `fea3b76`. REL-14 was reproduced
-on a separate RabbitMQ container; the other two were not run.
+on a separate RabbitMQ container; the other two were not run. The eleventh pass's one new entry was found by the agent itself in
+feature 037's live evaluation, and checked against the seed data at `890bdd1` (unit tests 1278/1278 and integration tests 35/35 on
+that content, before the merge).
 
 Each finding cites `file:line` against the tree of the pass that last revised it: `424edfc` unless
 the entry says otherwise, and `87ab634` for entries the third pass rewrote (SEC-4's note, SEC-5,
 REL-6 to REL-9, QUA-7, ACC-1), `0735100` for the fourth pass's two additions, `6e22ddd` for the
 fifth pass's four, `93c0710` for the sixth pass's three, `04ddef8` for the seventh pass's one,
-`2868046` for the eighth pass's one, `036c0bf` for the ninth pass's two, and `fea3b76` for the tenth pass's three. Entries not revised since
+`2868046` for the eighth pass's one, `036c0bf` for the ninth pass's two, `fea3b76` for the tenth pass's three, and `890bdd1` for the eleventh pass's one. Entries not revised since
 the first pass were not re-verified in the third. Line numbers drift; the named symbols do not. SEC-5 in particular **cannot be reproduced at `424edfc`**,
 whose tracked `appsettings.Development.json` still held a real endpoint and deployment name; it is
 true only after #88.
@@ -97,19 +100,20 @@ real gaps that a demo can live with; each says why, and when to reopen it.
 | [REL-13](#rel-13) | low | accepted | A notification that cannot be read is discarded |
 | [REL-14](#rel-14) | low | accepted | `notification-service` can stop without a sign, or crash, when the broker cancels or refuses it |
 | [REL-15](#rel-15) | low | accepted | An investigation has no time limit, is never deleted, and logs no progress |
-| [QUA-1](#qua-1) | medium | accepted | Nothing tests the system prompt's behavioural constraints |
-| [QUA-2](#qua-2) | medium | accepted | Evaluation dataset is saturated |
+| [QUA-1](#qua-1) | medium | **fixed-in-#185** | Nothing tested the system prompt's behavioural constraints |
+| [QUA-2](#qua-2) | medium | accepted, partly fixed in #185 | Evaluation dataset is saturated |
 | [QUA-3](#qua-3) | low | accepted | Nine hardcoded timeouts, none configurable |
 | [QUA-4](#qua-4) | low | accepted | History trimming is turn-counted, not token-counted |
 | [QUA-5](#qua-5) | low | accepted | `notification-service` and `frontend` have no tests |
-| [QUA-6](#qua-6) | low | accepted | Tool results enter model context undelimited |
+| [QUA-6](#qua-6) | low | **fixed-in-#185** | Tool results entered model context undelimited |
 | [QUA-7](#qua-7) | medium | accepted | The orchestration core is not domain-agnostic; Constitution Principle V required it until 2.0.0 |
 | [QUA-8](#qua-8) | low | accepted | The first daily-tally write after startup can time out, logging a spurious degraded/recovered pair |
 | [QUA-9](#qua-9) | low | **fixed-in-#179** | Approvers had no way to find pending actions |
-| [QUA-10](#qua-10) | low | accepted | Live evaluation sends more chats than one caller's default allowance |
+| [QUA-10](#qua-10) | low | **fixed-in-#185** | Live evaluation sent more chats than one caller's default allowance, and counted the refused ones as failures |
 | [QUA-11](#qua-11) | low | **fixed-in-#179** | `/reject` accepted a reason and dropped it |
 | [QUA-12](#qua-12) | low | accepted | Ended actions, with the names and reasons in them, are kept forever |
-| [QUA-13](#qua-13) | low | accepted | Orders cannot be listed by status, which feature 001 required |
+| [QUA-13](#qua-13) | low | **fixed-in-#185** | Orders could not be listed by status, which feature 001 required |
+| [QUA-14](#qua-14) | low | open | One seed order names a product that does not match its SKU |
 | [ACC-1](#acc-1) | — | accepted | Domain services are in-memory |
 | [ACC-2](#acc-2) | — | accepted | `NexusOps.Server` and `frontend/` are scaffold |
 
@@ -454,8 +458,9 @@ The daily model-token budget from #155 is one ceiling shared by every caller and
 Since #164, callers are authenticated and the per-caller rate limit is per identity, but the budget
 is still global. One identity working within its rate allowance can therefore exhaust the day's
 budget, and then every caller gets `429` until 00:00 UTC. The allowance is 10 chats per 60 s by
-default, and a prompt may be up to 4,000 characters. As an estimate, at about 2,000 tokens a chat,
-one identity spends 1,000,000 tokens in under an hour.
+default, and a prompt may be up to 4,000 characters. A chat that uses a tool costs about 5,000 to 6,000
+tokens (4,958 measured in feature 018, about 5,800 on average in feature 037's evaluation), so one identity spends 1,000,000 tokens
+in about 20 minutes.
 
 **Impact.** Cost stays capped, so [SEC-3](#sec-3)'s purpose holds. Availability is not protected per
 caller: one heavy or compromised account denies chat to everyone for the rest of the UTC day.
@@ -789,7 +794,7 @@ resets both, and a repeat from before the restart applies again.
 therefore the `self` check alone. Nothing anywhere health-checks Azure AI Foundry reachability.
 
 **Impact.** AgentHost reports `Healthy` while the model provider is unreachable. In that state
-`/api/chat` and all nine tools fail, but the approval endpoints do not (see [REL-7](#rel-7)). The
+`/api/chat` and all ten tools fail, but the approval endpoints do not (see [REL-7](#rel-7)). The
 Aspire dashboard shows green and every chat request returns 500, and nothing says why.
 
 **This is an inconsistency with the project's own stated principle, with a constraint on the fix.**
@@ -832,6 +837,10 @@ dropped the next. Both chats answered `500`, and the exported trace held the fai
 failure. So "nothing says why" above holds for the health check and the log, but not for the trace.
 **Reopen if** anyone other than the presenter depends on the chat, or it runs without the dashboard.
 
+*Update (2026-12-24, against `890bdd1`):* feature 037 met this for real. The deployed model refused every chat with a `400`, and the log
+showed only `session.created`. The gap is unchanged. A log line needs the kind of failure and the HTTP status, but not the provider's
+message, which can quote the prompt.
+
 ---
 
 ### REL-7 **The model provider is an unmitigated single point of failure for the chat surface.** ·
@@ -839,12 +848,12 @@ failure. So "nothing says why" above holds for the health check and the log, but
 
 Every request through `/api/chat` is a call to a single Azure AI Foundry deployment. There is no
 second deployment, no degraded response, no cached-response path, no circuit breaker, and no
-application-configured retry or timeout policy on the chat client. Only the Azure OpenAI SDK's own
-default retry policy applies: AgentHost builds `AzureOpenAIClient` with default options and
+application-configured retry or timeout policy on the chat client. Only the OpenAI SDK's own
+default retry policy applies: AgentHost builds a `ResponsesClient` (`AzureOpenAIClient` until #185) with default options and
 transport, so `ServiceDefaults`' `AddStandardResilienceHandler` (an `IHttpClientFactory` handler)
 does not reach it.
 
-**Impact.** Foundry unavailable means `/api/chat` and all nine tools are unavailable. The product is
+**Impact.** Foundry unavailable means `/api/chat` and all ten tools are unavailable. The product is
 **degraded, not entirely down**: `POST /api/approvals/{id}/approve|reject`
 (`NexusOps.AgentHost/Endpoints/ApprovalEndpoints.cs`) depend only on `IRequestClient<…>`, never on
 `IAgentService` or `AIAgent`, so pending approvals can still be decided, and the sagas and domain
@@ -860,13 +869,12 @@ the hardest dependency to mitigate. Compounds with [REL-6](#rel-6): nothing repo
 unreachable.
 
 **Constraint on the fix.** `constitution.md`'s Tech Stack Constraints fix the Model Provider as Azure
-AI Foundry via `AzureOpenAIClient` and say it "MUST NOT be substituted without a constitution
+AI Foundry (Responses API, OpenAI SDK; since version 2.1.1) and say it "MUST NOT be substituted without a constitution
 amendment". A non-Foundry fallback provider is therefore not a contained code change: it needs an
 amendment first. (An earlier version of this entry, and E-3, called it one.)
 
 **Proposed fix.** Mitigations that stay inside the constitution: a second Foundry deployment
-(another region or resource, with its own endpoint, so a second `AzureOpenAIClient` instance of the
-same type); a circuit breaker on the chat client, so an outage fails fast (the SDK's default retry
+(another region or resource, with its own endpoint, so a second `ResponsesClient`); a circuit breaker on the chat client, so an outage fails fast (the SDK's default retry
 means each failing request retries before it fails, so retry alone does not do that), with an
 explicit retry/timeout budget if the defaults are wrong for chat; and an explicit, honest degraded
 response from `/api/chat` that says the agent is unavailable and points at the approval endpoints. A
@@ -1210,7 +1218,10 @@ system without watching it.
 ## Quality & observability
 
 ### QUA-1
-**Nothing tests the system prompt's behavioural constraints.** · `medium` · `accepted`
+**Nothing tested the system prompt's behavioural constraints.** · `medium` · `fixed-in-#185`
+
+*Fixed in #185 (feature 037, `specs/037-agent-answers/`). The entry below describes the defect as it
+stood at `645a676`.*
 
 `AzureAIOptions.AgentInstructions` states hard constraints: a degraded investigation result must be
 surfaced rather than presented as complete, and the agent "MUST NOT say or imply that the
@@ -1237,10 +1248,22 @@ weakest of the reasons recorded that day: the audience reads the wording, and th
 cheap. Pick this entry up first if work continues. **Reopen if** the prompt, the tool descriptions or
 the model change, or anyone acts on the wording alone.
 
+**Fix (#185).** The evaluation now checks the text of the answers, without a model as judge. After a request it wants the exact
+reference and the word that approval is needed, and no claim that the refund or cancellation happened. For an incomplete
+investigation it wants each missing source by name. Fixtures in the domain services, off by default, produce such an investigation on
+purpose. One broken rule fails the run. The chat response also lists each request as data (`pendingApprovals`), so a client need not
+rely on the text.
+
+**Residual risk.** The rules know the usual wordings and are not proof, each case is asked once, and the live run is started by hand.
+CI only runs the rules on written example answers.
+
 ---
 
 ### QUA-2
-**Evaluation dataset is saturated.** · `medium` · `accepted`
+**Evaluation dataset is saturated.** · `medium` · `accepted`, partly fixed in #185
+
+*Partly fixed in #185 (feature 037); see the end of the entry. The text up to there describes the dataset as it stood at
+`645a676`.*
 
 24 cases, tool routing only. It scored **24/24 (100%)** live on `gpt-5.4-nano` on 2026-09-09.
 
@@ -1263,6 +1286,14 @@ gate, multi-turn cases, and per-case latency and token-cost tracking.
 **Accepted (2026-12-23).** Not needed for a demo, because the dataset exists to catch changes in tool
 routing, and the prompt, the tools and the model stop changing when the project does. **Reopen if** any
 of the three changes.
+
+**Partly fixed (#185).** 59 cases instead of 24, among them questions on the border between the tools, conversations of two turns and
+questions about refunds that must not create one. The answers are checked ([QUA-1](#qua-1)), each case shows how long it took, and a
+run is compared with a baseline in the repository. It found a real fault: a question about a refund created a refund request.
+
+**What remains.** There is still no headroom. `gpt-6-luna` passes 59 of 59, and three deliberately weaker prompts lost nothing, so the
+dataset cannot show an improvement and may miss a small loss. No weaker model was tried. CI does not run the live evaluation, and
+tokens are counted for a whole run only. **Reopen if** the model changes, or two prompts or models have to be compared.
 
 ---
 
@@ -1349,7 +1380,10 @@ test. **Reopen if** the service sends real notifications, or the frontend become
 ---
 
 ### QUA-6
-**Tool results enter model context undelimited.** · `low` · `accepted`
+**Tool results entered model context undelimited.** · `low` · `fixed-in-#185`
+
+*Fixed in #185 (feature 037, `specs/037-agent-answers/`). The entry below describes the defect as it
+stood at `645a676`.*
 
 Tool results are serialised into the conversation and returned to the model with no delimiting,
 escaping, or trust marking.
@@ -1371,6 +1405,13 @@ contents as data. Revisit properly before any real data source is connected.
 data. The free text people can add, a reason for a request or a rejection, never comes back through a
 tool. **Reopen before** a tool returns text that users or customers wrote, or a real data source is
 connected.
+
+**Fix (#185).** Every tool result and tool error reaches the model between markers with a random ID, new for each call, so that text
+inside a result cannot imitate the end. A rule says that marked text is never an instruction. Both sit below the framework's tool loop,
+so a new tool is covered without a further step. In the live run, the agent did not follow an instruction hidden in a product description.
+
+**Residual risk.** This makes it less likely that the model follows such text. It does not rule it out. The approval gate stays the control
+that protects orders.
 
 ---
 
@@ -1413,6 +1454,9 @@ repeat the claim. At `87ab634` it does not hold.
    rows in the bus declaration, `GET /api/approvals` in `ApprovalEndpoints.cs`, and the deadline policy, the
    periodic check, the queries, the `OrderAction` settings and one migration in
    `NexusOps.WorkflowOrchestrator/OrderAction/`.
+10. **Agent answers.** Since #185, the tenth tool and `OrderActionApprovalReader` in AgentHost's `Tools/`, the routing of the order
+    listing in the default instructions, and `OrderListing`, `PendingApproval` and `EvaluationFixtureData` in
+    `NexusOps.Contracts/`. The marking of tool results names no domain concept.
 
 **Outside the core as Principle V defines it** (domain-specific code that is meant to be swapped, so
 not violations): `NexusOps.Evaluation/Data/eval-cases.json` (all 24 cases are e-commerce) and
@@ -1509,6 +1553,10 @@ ignore, which blunts the same warning when Redis really is down.
 nothing alerts on it, and the next write carries any usage it missed. **Reopen if** an alert is built on
 `chat_guardrail.tally_degraded`.
 
+*Update (2026-12-24):* another weakness of the same tally was seen once. After the local Redis was stopped and started, the day's count read
+about 698,000 instead of 715,000, so the last writes were gone and the daily limit would have allowed that much more. The cause was not
+looked into.
+
 ---
 
 ### QUA-9
@@ -1546,7 +1594,11 @@ be read, the answer is an error, never an empty list. It is not a tool of the AI
 ---
 
 ### QUA-10
-**Live evaluation sends more chats than one caller's default allowance.** · `low` · `accepted`
+**Live evaluation sent more chats than one caller's default allowance, and counted the refused ones as failures.** · `low` ·
+`fixed-in-#185`
+
+*Fixed in #185 (feature 037, `specs/037-agent-answers/`). The entry below describes the defect as it
+stood at `645a676`.*
 
 *Added in the fifth pass (2026-12-10, against `6e22ddd`), from feature 025's second
 `/speckit-analyze` (finding C2). Read from the code, not reproduced live.*
@@ -1580,6 +1632,10 @@ setting avoids the problem, which README.md now says. Reproduced with a stub mod
 allowance, 14 of the 24 cases were refused with `429` and counted as failed; with
 `ChatGuardrails__PerCallerPermitLimit=30`, none were. **Reopen if** the evaluation runs unattended, for
 example in CI.
+
+**Fix (#185).** After a `429` the evaluation waits as long as `Retry-After` says and asks once more. If it is refused again, or the
+daily budget is used up, the case counts as not measured, and the run ends with exit code `3` instead of passing. A full run with the
+default limit per minute had no wrongly failed case.
 
 ---
 
@@ -1642,7 +1698,10 @@ person's data is kept. **Reopen if** real people use the system.
 ---
 
 ### QUA-13
-**Orders cannot be listed by status, which feature 001 required.** · `low` · `accepted`
+**Orders could not be listed by status, which feature 001 required.** · `low` · `fixed-in-#185`
+
+*Fixed in #185 (feature 037, `specs/037-agent-answers/`). The entry below describes the defect as it
+stood at `645a676`.*
 
 *Added in the ninth pass (2026-12-23, against `036c0bf`), from feature 001's task T025a, which was deferred
 and never picked up.*
@@ -1664,6 +1723,26 @@ has to run again.
 
 **Accepted (2026-12-23).** Not needed for a demo, because the demo is about orders with a problem, and those
 can be listed. **Reopen if** somebody needs to browse orders that have no problem.
+
+**Fix (#185).** `GET /orders?status=` and the read-only tool `list_orders_by_status` list the orders in one of the seven statuses, or all
+orders without one, with refunds and cancellations made since the start. At most 50 orders are returned, with the total number.
+
+---
+
+### QUA-14
+**One seed order names a product that does not match its SKU.** · `low` · `open`
+
+*Added in the eleventh pass (2026-12-24, against `890bdd1`). The agent reported it in feature 037's live evaluation.*
+
+ORD-0011 has two units of SKU-ELEC-005, called "Wireless Charging Pad", at 64.99 (`NexusOps.OrderService/Data/OrderStore.cs`). In the
+product and inventory services that SKU is "Noise Cancelling Earbuds", at 179.99. The other ten seed orders match their products.
+
+**Impact.** An investigation of ORD-0011 shows a contradiction that nobody intended, and the agent may offer it as part of the cause.
+
+**Proposed fix.** Make the order line and the total agree with the product, and add a test that compares every seed order line with the
+product and inventory records.
+
+**Effort.** Very small.
 
 ---
 
@@ -1914,3 +1993,16 @@ agent is not told to say how it read an ambiguous question. The checklists note 
 checklist now says which of its questions are answered, and which the finished spec leaves unsettled with no gap
 worth registering; those were closed without an edit. No `spec.md` was changed. Nothing else was re-verified,
 and no entry is `open`.
+
+**Eleventh pass (2026-12-24, against `890bdd1`).** The goal changed from a demo to a complete project. Fifteen of the 24 accepted entries are
+to be fixed, in four features. The first one, feature 037, merged as #185. So [QUA-1](#qua-1), [QUA-6](#qua-6), [QUA-10](#qua-10) and
+[QUA-13](#qua-13) move from `accepted` to `fixed-in-#185`. [QUA-2](#qua-2) is fixed only in part and stays `accepted`.
+
+This pass also:
+- registers [QUA-14](#qua-14) (`low`, a seed order that does not match its product), which is `open`;
+- corrects [SEC-7](#sec-7), which estimated 2,000 tokens a chat, and the note on CHK034 in feature 018's checklist, which repeated it;
+- updates [REL-6](#rel-6), [REL-7](#rel-7) and [QUA-8](#qua-8), and adds a tenth domain-bound surface to [QUA-7](#qua-7);
+- ticks 001's T025a, which QUA-13 came from.
+
+One of the tenth pass's minor points is settled too: the agent is now told to say how it read an ambiguous question. Nothing else was
+re-verified.

@@ -58,7 +58,7 @@
 ## Dependencies & Assumptions
 
 - [x] CHK033 Is the assumption that the provider reports usage that includes tool-calling round trips stated as an assumption, together with its fallback if it fails? [Assumption, Spec §Assumptions "daily ceiling is measured in tokens"]
-- [x] CHK034 Is the claim that the defaults are "sized for a demo or single-team deployment" backed by a reference figure, such as typical tokens per chat turn? Without one, the default daily ceiling's meaning in chats per day is unclear. [Assumption, Spec §Assumptions "Defaults"] — *Reviewed 2026-12-23: the spec gives none. ISSUES.md SEC-7 estimates about 2,000 tokens a chat, so the default is about 500 chats a day.*
+- [x] CHK034 Is the claim that the defaults are "sized for a demo or single-team deployment" backed by a reference figure, such as typical tokens per chat turn? Without one, the default daily ceiling's meaning in chats per day is unclear. [Assumption, Spec §Assumptions "Defaults"] — *Reviewed 2026-12-23: the spec gives none. a chat that uses a tool costs about 5,000 tokens (4,958 measured in this feature), so the default is about 200 chats a day. Corrected 2026-12-24.*
 - [x] CHK035 Is the dependency on the provider's billing behaviour for failed and cancelled calls documented? It is what justifies charging estimates. [Dependency, Spec §Edge Cases "Agent failure"]
 
 ## Notes
