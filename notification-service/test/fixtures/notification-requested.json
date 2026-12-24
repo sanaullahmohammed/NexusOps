@@ -1,0 +1,34 @@
+{
+  "messageId": "22222222-2222-4222-8222-222222222222",
+  "requestId": null,
+  "correlationId": "11111111-1111-4111-8111-111111111111",
+  "conversationId": "22222222-2222-4222-8222-222222222222",
+  "initiatorId": null,
+  "sourceAddress": "rabbitmq://localhost/sourceAddress",
+  "destinationAddress": "rabbitmq://localhost/destinationAddress",
+  "responseAddress": null,
+  "faultAddress": null,
+  "messageType": [
+    "urn:message:NexusOps.Contracts.Messages:NotificationRequested"
+  ],
+  "message": {
+    "correlationId": "11111111-1111-4111-8111-111111111111",
+    "orderId": "ORD-0004",
+    "actionType": "Refund",
+    "outcome": "Executed",
+    "message": "Refund of 25.00 for ORD-0004 executed — „done“."
+  },
+  "expirationTime": null,
+  "sentTime": "2026-01-01T00:00:00Z",
+  "headers": {},
+  "host": {
+    "machineName": "machineName",
+    "processName": "processName",
+    "processId": 1,
+    "assembly": "assembly",
+    "assemblyVersion": "assemblyVersion",
+    "frameworkVersion": "frameworkVersion",
+    "massTransitVersion": "massTransitVersion",
+    "operatingSystemVersion": "operatingSystemVersion"
+  }
+}

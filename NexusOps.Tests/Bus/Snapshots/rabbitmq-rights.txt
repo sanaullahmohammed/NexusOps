@@ -24,7 +24,7 @@ write:     ^(RequestProductFinding|RequestProductFinding_error|RequestProductFin
 read:      ^(NexusOps\.Contracts\.Messages:RequestProductFinding|RequestProductFinding|RequestProductFinding_error|RequestProductFinding_skipped|product-service_bus_.*)$
 
 [notification-service]
-configure: ^(notification-requested|notification-service\.notification-requested)$
-write:     ^(notification-service\.notification-requested)$
-read:      ^(notification-requested|notification-service\.notification-requested)$
+configure: ^(notification-requested|notification-service\.notification-requested|notification-service\.notification-requested_error)$
+write:     ^(notification-service\.notification-requested|notification-service\.notification-requested_error)$
+read:      ^(notification-requested|notification-service\.notification-requested|notification-service\.notification-requested_error)$
 

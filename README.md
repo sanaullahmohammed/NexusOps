@@ -128,7 +128,7 @@ The sample domain simulates the backend systems of an e-commerce platform. A use
 
 **Inventory Service** — Stock levels per product. Supports investigation queries like "why was this order delayed" (stock was zero at time of order).
 
-**Notification Service** — Consumes `NotificationRequested`, published on every `OrderActionSaga` terminal outcome that follows a human decision (rejected; executed, failed, failed-and-compensated or requires-reconciliation after approval), and when an action expires undecided. The expiry is the only outcome notified without a decision; a pre-approval validation failure publishes none. The service logs one structured JSON line per notification. Built in Node.js/TypeScript (no framework, just `amqplib`) to demonstrate polyglot interop with MassTransit's wire protocol.
+**Notification Service** — Consumes `NotificationRequested`, published on every `OrderActionSaga` terminal outcome that follows a human decision (rejected; executed, failed, failed-and-compensated or requires-reconciliation after approval), and when an action expires undecided. The expiry is the only outcome notified without a decision; a pre-approval validation failure publishes none. The service logs one structured JSON line per notification. One that it cannot read is [kept for a person to look at](#kept-notifications), and after any broker failure it reconnects and says so in its log. Built in Node.js/TypeScript (no framework, just `amqplib`) to demonstrate polyglot interop with MassTransit's wire protocol.
 
 ### Example Queries
 
@@ -358,7 +358,7 @@ NexusOps.Evaluation/       # Dependency-light console project — evaluates Agen
 NexusOps.Server/           # ASP.NET Core — serves React frontend, placeholder API (scaffold only)
 NexusOps.Tests/            # xUnit — unit tests across anomalies, sessions, tool cancellation, both sagas, and the evaluation runner
 NexusOps.IntegrationTests/ # xUnit + Aspire.Hosting.Testing — both sagas end-to-end over the real message bus
-notification-service/      # Node.js + TypeScript + amqplib — logs a simulated email per OrderActionSaga terminal outcome
+notification-service/      # Node.js + TypeScript + amqplib — logs a simulated email per notification of OrderActionSaga
 frontend/                  # React 19 + Vite + TypeScript — chat UI (scaffold only)
 .specify/                  # Spec-kit configuration, templates, memory, extensions
 specs/                     # Feature specifications, plans, and task lists
@@ -531,6 +531,26 @@ The domain services keep their orders and their per-action ledgers in memory. Af
 
 A message that fails after its retries goes to its endpoint's `<endpoint>_error` queue. It does not loop, and it does not stop the endpoint. Two things make that work. Each MassTransit participant has read, as well as configure and write, on its own `_error` and `_skipped` names, because RabbitMQ lets a queue bind to an exchange only with read on that exchange. And every receive endpoint of the orchestrator and the domain services sets `PublishFaults = false`, so a failure no longer tries to publish a `Fault<T>` event the participant has no right to publish. A failing request still gets its fault, because it carries a response address.
 
+#### Kept notifications
+
+notification-service has no MassTransit, so it sets aside what it cannot read itself: a message that is not valid JSON, or lacks one of the five values it needs. It copies the message, unchanged, to `notification-service.notification-requested_error`, waits until the broker has confirmed the copy, and only then acknowledges the original. If the copy fails, the original stays in its queue. The service logs `notification.kept` at `error` with the reason, the message ID and, if they can be read, the action's reference and order. It never logs the content.
+
+A kept notification does not make the service unhealthy, and nothing deletes it: there is no limit in number or time. So watch for `notification.kept`, or for messages in that queue. `/health` answers `200` only while the service is receiving, and `503` otherwise. `amqp-consumer.lost` and `amqp-consumer.connect-failed` say why.
+
+**Look at them:** in RabbitMQ's management page, open the queue and use *Get messages* with *Nack message requeue true*, which leaves them there. The header `nexusops-reason` says what was wrong. A kept message can hold what a person wrote as a rejection reason.
+
+**Return them**, once the cause is fixed, for example after a newer notification-service is running. This moves the messages that are in the queue now, and then removes itself:
+
+```bash
+RMQ=<the RabbitMQ container>   # locally: docker ps --filter name=rabbitmq
+docker exec $RMQ rabbitmq-plugins enable rabbitmq_shovel
+docker exec $RMQ rabbitmqctl set_parameter shovel return-notifications '{"src-protocol":"amqp091","src-uri":"amqp://","src-queue":"notification-service.notification-requested_error","src-delete-after":"queue-length","dest-protocol":"amqp091","dest-uri":"amqp://","dest-queue":"notification-service.notification-requested"}'
+```
+
+One that is still unreadable is kept again. The address `amqp://` means the broker itself, as its default user, so it needs the user `guest`. The plugin stays enabled until the container is created again.
+
+**Remove them:** *Purge Messages* on the queue's page removes all. *Get messages* with *Reject requeue false* removes the first ones.
+
 #### Upgrading to this version
 
 The contract changes are additive: a new outcome value, and two optional fields. Roll out in this order:
@@ -560,7 +580,13 @@ About five minutes after the orchestrator's start, the upgrade has worked if:
 - `nexusops.order_action.pending` has a value, and `GET /api/approvals?status=pending` answers `200` once AgentHost is replaced;
 - the broker's log has no `access_refused`.
 
-The domain services and notification-service do not change. To roll back, put the old orchestrator back and then the old AgentHost. The columns, the index and the rights can stay. An expired action still cannot execute: the old version does not know the state, and answers a decision on one with `500`. Waiting actions stop expiring, and an execution that never reports back stays `Executing` again.
+The domain services and notification-service do not change in that version. To roll back, put the old orchestrator back and then the old AgentHost. The columns, the index and the rights can stay. An expired action still cannot execute: the old version does not know the state, and answers a decision on one with `500`. Waiting actions stop expiring, and an execution that never reports back stays `Executing` again.
+
+**Kept notifications (feature 039).** Roll out in this order:
+1. the broker definitions, which give notification-service the right to its `_error` name. Without them the new service receives nothing: it stays `503`, logs `amqp-consumer.connect-failed` with the step `declare-error-exchange`, and goes on by itself once it has the right. Notifications wait in their queue meanwhile;
+2. notification-service. Its queue is unchanged, so waiting notifications are logged after the start.
+
+To roll back, put the old service back. The rights and the `_error` queue can stay, and kept notifications stay in it. The old service again throws away what it cannot read.
 
 
 ---
@@ -570,7 +596,7 @@ The domain services and notification-service do not change. To roll back, put th
 ```bash
 dotnet test NexusOps.deployable.slnf          # unit tests
 cd frontend && npm run lint && npm run typecheck
-cd notification-service && npm run typecheck
+cd notification-service && npm run typecheck && npm test
 ```
 
 `NexusOps.Tests` covers anomaly classification and severity, order seed integrity, session
@@ -598,8 +624,10 @@ The approval lifecycle has its own cases too. Offline, `NexusOps.Tests` moves a 
 
 The mutation legs have their own cases. Offline, `NexusOps.Tests` covers the per-action ledgers of order-service and inventory-service (a repeat, a concurrent pair, a reversal that undoes only its own change), every row of the saga's outcome table with its exact description, the `RequiresReconciliation` log and counter, a repeated completion, contract compatibility with older messages, and the rights and `PublishFaults` settings that set failed messages aside. `NexusOps.IntegrationTests` adds real-bus cases: a repeated approval executes once, a poisoned message is set aside in `_error` while another approval executes, and a failing request's fault reaches its caller within seconds. The poisoned-message case also reads the broker's log and checks that it refused nothing.
 
+notification-service has its own tests, with Node's built-in runner and no broker: `test/brokerStandIn.ts` raises the events that amqplib raised in trials with a real one. They cover what is readable, how an unreadable notification is kept, a failure at every step of the setup and while receiving, the delays, and `/health`. Both sides read one captured message, `test/fixtures/notification-requested.json`: a .NET test compares it with what MassTransit writes, so a renamed field fails there and does not reach the service unnoticed.
+
 `ci.yml` runs four jobs: `dotnet` (build, unit test, validate the evaluation dataset, and
-compile-only build `NexusOps.IntegrationTests`) and `frontend`/`notification-service` (lint/typecheck)
+compile-only build `NexusOps.IntegrationTests`), `frontend` (lint, typecheck, build) and `notification-service` (typecheck, test)
 on every push and pull request to `master`; a fourth job, `integration-tests`, actually runs the
 Docker-dependent integration suite above but only on `push` to `master`, never on a pull request, so a
 slow image pull or container flake can't fail or block a PR.

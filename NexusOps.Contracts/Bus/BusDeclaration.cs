@@ -22,7 +22,7 @@ public static class BusDeclaration
     /// <summary>The exchange <c>notification-service</c> binds to (pinned by <c>[EntityName]</c> on the message).</summary>
     public const string NotificationExchange = "notification-requested";
 
-    /// <summary>The queue <c>notification-service</c> declares and consumes. Not a MassTransit endpoint, so it has no <c>_error</c>/<c>_skipped</c> pair.</summary>
+    /// <summary>The queue <c>notification-service</c> declares and consumes. Not a MassTransit endpoint, so it has no <c>_skipped</c> name. What the service cannot read, it sets aside in the queue of this name with <c>_error</c>.</summary>
     public const string NotificationQueue = "notification-service.notification-requested";
 
     private const string OrderActionSagaState = "OrderActionSagaState";

@@ -2,12 +2,13 @@
   "name": "notification-service",
   "version": "1.0.0",
   "private": true,
-  "description": "Minimal AMQP consumer that logs a simulated email for every OrderActionSaga terminal outcome (feature 006-approval-actions).",
+  "description": "Minimal AMQP consumer that logs a simulated email for each notification that OrderActionSaga sends, and keeps those it cannot read.",
   "type": "module",
   "scripts": {
     "start": "node src/index.ts",
     "dev": "node --watch src/index.ts",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "test": "node --test --test-timeout=20000 \"test/**/*.test.ts\""
   },
   "dependencies": {
     "amqplib": "^2.4.4"
