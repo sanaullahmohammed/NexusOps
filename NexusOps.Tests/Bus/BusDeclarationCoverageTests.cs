@@ -182,6 +182,7 @@ public sealed class BusDeclarationCoverageTests
 
         Assert.Equal(Constant("EXCHANGE_NAME"), BusDeclaration.NotificationExchange);
         Assert.Equal(Constant("QUEUE_NAME"), BusDeclaration.NotificationQueue);
+        Assert.Equal(BusDeclaration.NotificationQueue + "_error", Constant("ERROR_QUEUE_NAME"));
     }
 }
 

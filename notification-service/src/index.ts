@@ -16,8 +16,8 @@ const port = Number(process.env.PORT ?? 8080);
 
 log("info", "startup.starting", { port });
 
-startHealthServer(port);
+// Runs for as long as the process does and never throws: it reconnects with growing delays on its own
+// (amqpConsumer.ts). The health server reports whether it is receiving.
+const consumer = startNotificationConsumer(connectionString);
 
-// Reconnects with backoff indefinitely on its own (amqpConsumer.ts) -- this call starts that loop
-// and returns immediately rather than blocking startup on the first connection attempt.
-await startNotificationConsumer(connectionString);
+startHealthServer(port, consumer.isReceiving);

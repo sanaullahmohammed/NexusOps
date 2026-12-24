@@ -42,6 +42,20 @@ public sealed class RabbitMqRightsGeneratorTests
     }
 
     [Fact]
+    public void A_raw_client_gets_the_error_name_of_its_endpoint_but_no_skipped_name()
+    {
+        var rights = Rights()[BusParticipant.NotificationService];
+
+        foreach (var column in new[] { rights.Configure, rights.Write, rights.Read })
+        {
+            Assert.Matches(column, BusDeclaration.NotificationQueue + "_error");
+            Assert.DoesNotMatch(column, "notification-serviceXnotification-requested_error");
+            Assert.DoesNotMatch(column, BusDeclaration.NotificationQueue + "_skipped");
+            Assert.DoesNotContain("_bus_", column);
+        }
+    }
+
+    [Fact]
     public void An_empty_column_is_an_empty_anchored_match()
     {
         // A publisher that consumes nothing has no read right at all.

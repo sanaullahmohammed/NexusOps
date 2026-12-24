@@ -20,15 +20,15 @@ public sealed class IsolationRightsTests
 
     private static bool IsRawClient(string participant) => participant == BusParticipant.NotificationService;
 
-    /// <summary>A participant's endpoints, with the <c>_error</c>/<c>_skipped</c> pair for a MassTransit one.</summary>
+    /// <summary>A participant's endpoints, each with its <c>_error</c> name, and for a MassTransit one its <c>_skipped</c> name too.</summary>
     private static IEnumerable<string> EndpointsOf(string participant)
     {
         foreach (var endpoint in Routes.SelectMany(r => r.Consumers).Where(c => c.Owner == participant).Select(c => c.Name).Distinct())
         {
             yield return endpoint;
+            yield return endpoint + "_error";
             if (!IsRawClient(participant))
             {
-                yield return endpoint + "_error";
                 yield return endpoint + "_skipped";
             }
         }
@@ -43,14 +43,17 @@ public sealed class IsolationRightsTests
             .Concat(Routes.Select(r => r.EntityName))
             .Concat(BusParticipant.All.Select(p => p + "_bus_probe"))
             .Concat(["amq.default", "amq.direct", "amq.topic", "unrelated"])
+            // Only MassTransit uses _skipped, so a raw client gets no right on that name (feature 039, D2).
+            .Append(BusDeclaration.NotificationQueue + "_skipped")
             .Distinct();
 
     [Theory]
     [MemberData(nameof(Participants))]
     public void Read_matches_only_own_endpoints_consumed_exchanges_and_own_reply_endpoint(string participant)
     {
-        // A MassTransit owner reads its own _error and _skipped names too: moving a failed message
-        // binds <endpoint>_error to the exchange of that name, which needs read on it (feature 030, D8).
+        // An owner reads its own _error name too, and a MassTransit owner its _skipped name: setting a failed
+        // message aside binds <endpoint>_error to the exchange of that name, which needs read on it
+        // (feature 030, D8; feature 039, D2).
         var allowed = EndpointsOf(participant)
             .Concat(ConsumedExchangesOf(participant))
             .ToHashSet();

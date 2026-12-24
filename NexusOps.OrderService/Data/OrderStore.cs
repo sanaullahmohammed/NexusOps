@@ -210,13 +210,13 @@ public static class OrderStore
             CustomerId = "CUST-011",
             Status = OrderStatus.Shipped,
             AnomalyReason = AnomalyReason.Missing,
-            TotalAmount = 129.98m,
+            TotalAmount = 359.98m,
             ExpectedDelivery = today.AddDays(-21),
             ActualDelivery = null,
             CreatedAt = today.AddDays(-30).ToDateTime(TimeOnly.MinValue),
             LineItems =
             [
-                new LineItem { Sku = SeedDataConstants.SkuElec005, ProductName = "Wireless Charging Pad", Quantity = 2, UnitPrice = 64.99m }
+                new LineItem { Sku = SeedDataConstants.SkuElec005, ProductName = "Noise Cancelling Earbuds", Quantity = 2, UnitPrice = 179.99m }
             ]
         }
     ];

@@ -20,7 +20,8 @@ public sealed record ParticipantRights(string Configure, string Write, string Re
 /// <item>For each <see cref="RouteKind.Request"/> route, every consumer's owner gets configure and
 /// write on <c>&lt;publisher&gt;_bus_.*</c>, so it can reply into the requester's endpoint and nowhere else.</item>
 /// <item><c>notification-service</c> is an amqplib client, not a MassTransit bus: it gets its literal
-/// queue and exchange, with no <c>_error</c>/<c>_skipped</c> pair and no reply endpoint.</item>
+/// queue and exchange, and the queue's <c>_error</c> name, where it sets aside what it cannot read
+/// (feature 039). It gets no <c>_skipped</c> name, which only MassTransit uses, and no reply endpoint.</item>
 /// </list>
 /// </remarks>
 public static class RightsGenerator
@@ -63,17 +64,16 @@ public static class RightsGenerator
                 owner.Write.Add(endpoint);
                 owner.Read.Add(endpoint);
 
-                if (!RawClients.Contains(consumer.Owner))
+                string[] setAside = RawClients.Contains(consumer.Owner) ? ["_error"] : ["_error", "_skipped"];
+                foreach (var suffix in setAside)
                 {
-                    foreach (var pair in new[] { Literal(consumer.Name + "_error"), Literal(consumer.Name + "_skipped") })
-                    {
-                        // Read as well: MassTransit moves a failed message by binding <endpoint>_error to the
-                        // exchange of that name, and RabbitMQ allows a bind only with read on the source
-                        // exchange. A regex matches by name, so the owner can read its own queue too.
-                        owner.Configure.Add(pair);
-                        owner.Write.Add(pair);
-                        owner.Read.Add(pair);
-                    }
+                    // Read as well: a failed message is set aside by binding <endpoint>_error to the
+                    // exchange of that name, and RabbitMQ allows a bind only with read on the source
+                    // exchange. A regex matches by name, so the owner can read its own queue too.
+                    var name = Literal(consumer.Name + suffix);
+                    owner.Configure.Add(name);
+                    owner.Write.Add(name);
+                    owner.Read.Add(name);
                 }
 
                 // A responder replies into the requester's own reply endpoint, and only that one.
